@@ -283,6 +283,22 @@ async def api_join_deal(
     return {"deal": serialize_deal(deal)}
 
 
+
+@app.post("/api/deals/{deal_code}/pay-from-wallet")
+async def api_pay_deal_from_wallet(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        raise HTTPException(status_code=503, detail="Внутренние платежи на Mainnet пока отключены")
+    try:
+        deal = await db.reserve_wallet_deal_payment(deal_code, int(tg_user["id"]))
+        await notify_deal_users(
+            deal,
+            f"💎 Покупатель зарезервировал {deal['total_buyer_ton']} TON из внутреннего баланса. Гарант передаёт NFT."
+        )
+        return {"deal": serialize_deal(deal)}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/deals/{deal_code}/cancel")
 async def api_cancel_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     try:
