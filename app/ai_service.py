@@ -51,7 +51,10 @@ class AIService:
             resp = await client.post(url, headers=headers, json=payload)
             resp.raise_for_status()
             data = resp.json()
-            return data["choices"][0]["message"]["content"].strip()
+            content = data["choices"][0]["message"]["content"]
+            if not isinstance(content, str) or not content.strip():
+                raise ValueError("AI provider returned an empty response")
+            return content.strip()
 
     async def analyze_nft_and_terms(self, nft_info: dict, price_ton: str, terms_note: str | None) -> dict:
         verified = bool(nft_info.get("verified"))
@@ -130,7 +133,16 @@ class AIService:
             role = "assistant" if msg["sender_role"] == "ai" else "user"
             messages.append({"role": role, "content": f"[{msg['sender_role']}]: {msg['message']}"})
         messages.append({"role": "user", "content": user_question})
-        return await self._chat_text(system_prompt, messages)
+        try:
+            return await self._chat_text(system_prompt, messages)
+        except Exception as exc:
+            logger.warning("AI deal assistant fallback: %s", exc)
+            return (
+                "Сейчас внешний ИИ временно недоступен. Подтверждённый статус сделки: "
+                + str(deal["status"])
+                + ". Не отправляйте дополнительные средства и не подтверждайте перевод по сообщениям — "
+                "ориентируйтесь на статус в SnapDeal."
+            )
 
 
 ai_service = AIService()
