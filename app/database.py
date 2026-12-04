@@ -4,6 +4,7 @@ import string
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import asyncpg
+from tonutils.utils import Address
 from app.config import settings
 
 
@@ -257,18 +258,28 @@ class Database:
                 if exists:
                     return None
 
-                row = await conn.fetchrow(
+                rows = await conn.fetch(
                     """
                     SELECT * FROM deals
                     WHERE nft_address = $1 AND status = 'awaiting_nft'
-                      AND seller_wallet = $2
                     ORDER BY created_at DESC
-                    LIMIT 1
                     FOR UPDATE;
                     """,
                     nft_address,
-                    sender_wallet,
                 )
+                try:
+                    sender_raw = Address(sender_wallet).to_str(False)
+                except Exception:
+                    return None
+                row = None
+                for candidate in rows:
+                    try:
+                        seller_raw = Address(candidate["seller_wallet"]).to_str(False)
+                    except Exception:
+                        continue
+                    if seller_raw == sender_raw:
+                        row = candidate
+                        break
                 if not row:
                     return None
 
