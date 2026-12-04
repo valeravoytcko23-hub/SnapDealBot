@@ -37,8 +37,9 @@ async def process_blockchain_events() -> None:
             if action_type == "NftItemTransfer":
                 nft_transfer = action.get("NftItemTransfer") or {}
                 recipient = (nft_transfer.get("recipient") or {}).get("address")
+                sender = (nft_transfer.get("sender") or {}).get("address")
                 nft_addr = nft_transfer.get("nft")
-                if nft_addr and addresses_equal(recipient, escrow_addr):
+                if nft_addr and sender and addresses_equal(recipient, escrow_addr):
                     try:
                         norm_nft = normalize_ton_address(nft_addr)
                     except Exception:
