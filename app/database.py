@@ -471,10 +471,10 @@ class Database:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             await conn.execute(
-                """UPDATE deals SET payout_state='manual_review',ai_summary=COALESCE(ai_summary,'') || $2,
+                """UPDATE deals SET payout_state='manual_review',payout_error=$2,
                    updated_at=NOW() WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
                      AND payout_state='nft_sending'""",
-                deal_code.upper(), f"\n[Wallet payout manual review] {error[:500]}"
+                deal_code.upper(), error[:1000]
             )
 
     async def settle_wallet_deal(self, deal_code: str) -> dict | None:
@@ -551,6 +551,38 @@ class Database:
                                     referrer_id, reward, f"referral-reward:{uid}:{deal_code.upper()}", deal_code.upper()
                                 )
                 return dict(updated)
+
+
+    async def admin_wallet_payouts(self, limit: int = 100) -> list[dict]:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT deal_code,buyer_id,seller_id,nft_address,buyer_wallet,price_ton,total_buyer_ton,
+                          payout_state,payout_error,updated_at
+                   FROM deals WHERE payment_source='wallet' AND status='paid'
+                     AND payout_state IN ('nft_sending','manual_review')
+                   ORDER BY updated_at LIMIT $1""", limit
+            )
+            return [{
+                "deal_code":r["deal_code"],"buyer_id":r["buyer_id"],"seller_id":r["seller_id"],
+                "nft_address":r["nft_address"],"buyer_wallet":r["buyer_wallet"],
+                "price_ton":str(r["price_ton"]),"total_buyer_ton":str(r["total_buyer_ton"]),
+                "payout_state":r["payout_state"],"payout_error":r["payout_error"],
+                "updated_at":r["updated_at"].isoformat()
+            } for r in rows]
+
+    async def admin_confirm_wallet_nft_sent(self, deal_code: str, tx_hash: str, admin_id: int) -> None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """UPDATE deals SET nft_payout_tx=$2,payout_state='nft_sent',
+                   payout_reviewed_by=$3,payout_error=NULL,updated_at=NOW()
+                   WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
+                     AND payout_state IN ('nft_sending','manual_review')
+                   RETURNING deal_code""", deal_code.upper(), tx_hash, admin_id
+            )
+            if not row:
+                raise ValueError("Сделка не найдена или не ожидает ручной сверки")
 
     async def cancel_or_expire_deals(self) -> list[dict]:
         assert self.pool is not None
