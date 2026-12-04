@@ -449,6 +449,23 @@ async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidR
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+
+@app.get("/api/admin/payouts")
+async def api_admin_wallet_payouts(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"payouts": await db.admin_wallet_payouts()}
+
+
+@app.post("/api/admin/payouts/{deal_code}/confirm-nft-sent")
+async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user)
+    try:
+        await db.admin_confirm_wallet_nft_sent(deal_code, payload.tx_hash, admin_id)
+        return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.post("/api/admin/disputes/{dispute_id}/resolve")
 async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolution, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user)
