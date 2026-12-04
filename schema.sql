@@ -179,3 +179,6 @@ CREATE TABLE IF NOT EXISTS wallet_platform_ledger (
     idempotency_key TEXT NOT NULL UNIQUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_error TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_reviewed_by BIGINT REFERENCES users(id);
