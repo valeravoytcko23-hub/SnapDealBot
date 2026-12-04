@@ -45,8 +45,9 @@ class WalletService:
     async def credit_deposit(self, tx_id: str, memo: str, sender: str, gross: Decimal) -> dict | None:
         pool = self._pool()
         gross = Decimal(gross).quantize(NINE, rounding=ROUND_DOWN)
-        minimum = settings.WALLET_MIN_DEPOSIT_TON
-        if gross < minimum or gross <= 0:
+        # Credit any positive confirmed transfer, even below the UI's suggested minimum,
+        # so a small accidental deposit is never silently stranded in the escrow wallet.
+        if gross <= 0:
             return None
         fee = (gross * settings.WALLET_DEPOSIT_FEE_PERCENT / Decimal("100")).quantize(NINE, rounding=ROUND_DOWN)
         credited = gross - fee
