@@ -20,6 +20,7 @@ class Database:
             min_size=2,
             max_size=10,
             command_timeout=30,
+            statement_cache_size=0,
         )
         schema_path = pathlib.Path(__file__).resolve().parent.parent / "schema.sql"
         sql = schema_path.read_text(encoding="utf-8")
