@@ -406,6 +406,8 @@ async function bootstrap() {
     const me = await api("/api/me");
     state.user = me.user;
     state.config = me.config;
+    const networkPill = document.querySelector(".network-pill");
+    if (networkPill) networkPill.innerHTML = `<i></i> TON ${String(me.config.network || "testnet").toUpperCase()}`;
     document.getElementById("prof-user").textContent = me.user.username ? `@${me.user.username}` : me.user.id;
     document.getElementById("prof-count").textContent = me.user.deals_completed || 0;
     document.getElementById("prof-escrow").textContent = me.config.escrow_wallet || "Не настроен";
