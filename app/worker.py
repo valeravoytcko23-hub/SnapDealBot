@@ -71,6 +71,13 @@ async def process_blockchain_events() -> None:
                 amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                 amount_ton = (amount_nano / NANO).quantize(Decimal("0.0001"))
 
+                # A matching deal code is not enough: only the registered buyer may fund it.
+                sender = (ton_transfer.get("sender") or {}).get("address")
+                candidate = await db.get_deal(deal_code)
+                if not candidate or not addresses_equal(sender, candidate.get("buyer_wallet")):
+                    logger.warning("Ignoring payment for %s from unexpected sender %s", deal_code, sender)
+                    continue
+
                 deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton)
                 if deal:
                     logger.info("Payment received for deal %s (%s TON)", deal_code, amount_ton)
