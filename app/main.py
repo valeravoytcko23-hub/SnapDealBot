@@ -153,8 +153,8 @@ async def api_my_deals(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.post("/api/deals")
 async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(get_current_tg_user)):
-    if settings.TON_NETWORK.lower() == "mainnet" and not (settings.ENABLE_MAINNET_TRADING and settings.ENABLE_AUTOMATIC_PAYOUTS):
-        raise HTTPException(status_code=503, detail="Mainnet trading is disabled until payout safety is explicitly enabled")
+    if settings.TON_NETWORK.lower() == "mainnet":
+        raise HTTPException(status_code=503, detail="Mainnet trading is disabled: payout recovery and reconciliation are not production-ready")
     if not ton_service.escrow_address or not settings.FEE_WALLET or not settings.TONAPI_KEY:
         raise HTTPException(status_code=503, detail="TON escrow wallet, fee wallet and TON API key must be configured")
     user_id = int(tg_user["id"])
@@ -217,8 +217,8 @@ async def api_join_deal(
     payload: JoinDealRequest,
     tg_user: dict = Depends(get_current_tg_user),
 ):
-    if settings.TON_NETWORK.lower() == "mainnet" and not (settings.ENABLE_MAINNET_TRADING and settings.ENABLE_AUTOMATIC_PAYOUTS):
-        raise HTTPException(status_code=503, detail="Mainnet trading is disabled until payout safety is explicitly enabled")
+    if settings.TON_NETWORK.lower() == "mainnet":
+        raise HTTPException(status_code=503, detail="Mainnet trading is disabled: payout recovery and reconciliation are not production-ready")
     user_id = int(tg_user["id"])
     await db.upsert_user(
         user_id=user_id,
