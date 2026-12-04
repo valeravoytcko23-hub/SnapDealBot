@@ -153,6 +153,8 @@ async def api_my_deals(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.post("/api/deals")
 async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(get_current_tg_user)):
+    if settings.TON_NETWORK.lower() == "mainnet" and not (settings.ENABLE_MAINNET_TRADING and settings.ENABLE_AUTOMATIC_PAYOUTS):
+        raise HTTPException(status_code=503, detail="Mainnet trading is disabled until payout safety is explicitly enabled")
     user_id = int(tg_user["id"])
     await db.upsert_user(
         user_id=user_id,
@@ -213,6 +215,8 @@ async def api_join_deal(
     payload: JoinDealRequest,
     tg_user: dict = Depends(get_current_tg_user),
 ):
+    if settings.TON_NETWORK.lower() == "mainnet" and not (settings.ENABLE_MAINNET_TRADING and settings.ENABLE_AUTOMATIC_PAYOUTS):
+        raise HTTPException(status_code=503, detail="Mainnet trading is disabled until payout safety is explicitly enabled")
     user_id = int(tg_user["id"])
     await db.upsert_user(
         user_id=user_id,
