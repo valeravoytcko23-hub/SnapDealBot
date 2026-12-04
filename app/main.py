@@ -251,6 +251,8 @@ async def api_cancel_deal(deal_code: str, tg_user: dict = Depends(get_current_tg
 
 @app.post("/api/deals/{deal_code}/refund-nft")
 async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
+    if settings.TON_NETWORK.lower() == "mainnet":
+        raise HTTPException(status_code=503, detail="Mainnet refunds are paused pending verified on-chain recovery procedures")
     user_id = int(tg_user["id"])
     deal = await db.get_deal(deal_code)
     if not deal:
