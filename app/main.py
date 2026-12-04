@@ -188,9 +188,11 @@ async def api_get_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_us
     if not deal:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
     user_id = int(tg_user["id"])
-    if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
+    is_participant = user_id in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id"))
+    # A non-participant may only view a newly-created invitation in order to join it.
+    if not is_participant and deal.get("status") != "created":
         raise HTTPException(status_code=403, detail="Вы не являетесь участником сделки")
-    messages = await db.get_deal_messages(deal_code)
+    messages = await db.get_deal_messages(deal_code) if is_participant else []
     return {
         "deal": serialize_deal(deal),
         "messages": [
@@ -245,6 +247,8 @@ async def api_cancel_deal(deal_code: str, tg_user: dict = Depends(get_current_tg
 async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     user_id = int(tg_user["id"])
     deal = await db.get_deal(deal_code)
+    if not deal:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
     claimed = await db.claim_refund(deal_code, user_id)
     if not claimed:
         raise HTTPException(status_code=409, detail="Возврат уже выполняется или недоступен")
