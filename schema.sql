@@ -161,3 +161,21 @@ CREATE TABLE IF NOT EXISTS referral_rewards (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE(referrer_id, referred_id, deal_code)
 );
+
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS payment_source VARCHAR(16) NOT NULL DEFAULT 'chain';
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_state VARCHAR(24) NOT NULL DEFAULT 'none';
+
+CREATE TABLE IF NOT EXISTS wallet_platform_account (
+    id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    balance_ton NUMERIC(24,9) NOT NULL DEFAULT 0
+);
+INSERT INTO wallet_platform_account(id) VALUES(1) ON CONFLICT DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS wallet_platform_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    entry_type VARCHAR(32) NOT NULL,
+    amount_ton NUMERIC(24,9) NOT NULL,
+    reference_id TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
