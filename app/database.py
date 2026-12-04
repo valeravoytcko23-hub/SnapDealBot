@@ -292,7 +292,7 @@ class Database:
                         nft_deposit_tx = $2,
                         step_expires_at = $3,
                         updated_at = NOW()
-                    WHERE deal_code = $1
+                    WHERE deal_code = $1 AND status = 'paid'
                     RETURNING *;
                     """,
                     deal["deal_code"],
