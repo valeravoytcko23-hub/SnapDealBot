@@ -65,7 +65,7 @@ async def process_blockchain_events() -> None:
                     continue
 
                 comment = str(ton_transfer.get("comment") or "").strip()
-                deposit_match = re.search(r"\\bSDW-[A-F0-9]{16}\\b", comment, re.IGNORECASE)
+                deposit_match = re.search(r"\bSDW-[A-F0-9]{16}\b", comment, re.IGNORECASE)
                 if deposit_match:
                     amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                     amount_ton = amount_nano / NANO
