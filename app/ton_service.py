@@ -116,7 +116,7 @@ class TonService:
             "sale": data.get("sale"),
         }
 
-    async def fetch_escrow_events(self, limit: int = 30) -> list[dict]:
+    async def fetch_escrow_events(self, limit: int = 100) -> list[dict]:
         if not self.escrow_address or not settings.TONAPI_KEY:
             return []
         url = f"{settings.tonapi_base_url}/v2/accounts/{self.escrow_address}/events"
