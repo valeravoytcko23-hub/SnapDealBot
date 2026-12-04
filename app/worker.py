@@ -14,7 +14,7 @@ DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
 async def process_blockchain_events() -> None:
-    events = await ton_service.fetch_escrow_events(limit=30)
+    events = await ton_service.fetch_escrow_events(limit=100)
     escrow_addr = ton_service.escrow_address
     if not events or not escrow_addr:
         return
