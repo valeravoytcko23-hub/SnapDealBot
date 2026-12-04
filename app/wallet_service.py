@@ -197,9 +197,10 @@ class WalletService:
             users = await conn.fetchval("SELECT COUNT(*) FROM users")
             open_disputes = await conn.fetchval("SELECT COUNT(*) FROM deal_disputes WHERE status='open'")
             pending_withdrawals = await conn.fetchval("SELECT COUNT(*) FROM wallet_withdrawals WHERE status='pending_review'")
+            pending_wallet_payouts = await conn.fetchval("SELECT COUNT(*) FROM deals WHERE payment_source='wallet' AND status='paid' AND payout_state IN ('nft_sending','manual_review','nft_sent')")
             deposits = await conn.fetchval("SELECT COALESCE(SUM(gross_ton),0) FROM wallet_deposits")
             accounts = await conn.fetchrow("SELECT COALESCE(SUM(available_ton),0) AS available,COALESCE(SUM(locked_ton),0) AS locked FROM wallet_accounts")
-            return {"users": int(users), "open_disputes": int(open_disputes), "pending_withdrawals": int(pending_withdrawals),
+            return {"users": int(users), "open_disputes": int(open_disputes), "pending_withdrawals": int(pending_withdrawals), "pending_wallet_payouts": int(pending_wallet_payouts),
                     "gross_deposits_ton": str(deposits), "user_available_ton": str(accounts["available"]), "user_locked_ton": str(accounts["locked"])}
 
     async def admin_withdrawals(self, limit: int = 100) -> list[dict]:
