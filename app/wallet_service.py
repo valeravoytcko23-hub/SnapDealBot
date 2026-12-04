@@ -75,6 +75,12 @@ class WalletService:
                     "UPDATE wallet_accounts SET available_ton=available_ton+$2, updated_at=NOW() WHERE user_id=$1",
                     user_id, credited
                 )
+                await conn.execute("UPDATE wallet_platform_account SET balance_ton=balance_ton+$1 WHERE id=1", fee)
+                await conn.execute(
+                    """INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
+                       VALUES('deposit_fee',$1,$2,$3)""",
+                    fee, tx_id, "platform-deposit-fee:" + tx_id
+                )
                 await conn.execute(
                     """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id,details)
                        VALUES($1,'deposit',$2,$3,'deposit',$4,jsonb_build_object('gross_ton',$5::text,'fee_ton',$6::text,'sender',$7::text))""",
