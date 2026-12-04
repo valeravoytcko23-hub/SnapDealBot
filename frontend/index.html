@@ -45,7 +45,7 @@
         <label class="label">Адрес NFT или ссылка (Getgems / Tonviewer)</label>
         <div style="display:flex; gap:8px;">
           <input id="nft-input" class="input" placeholder="EQ... или https://getgems.io/..." />
-          <button type="button" id="btn-check-nft" class="btn btn-ghost" style="width:auto; padding:0 14px; height:42px;">ИИ-Чек</button>
+          <button type="button" id="btn-check-nft" class="btn btn-ghost" style="width:auto; padding:0 14px; height:42px;">🔎 ИИ-чек</button>
         </div>
 
         <div id="nft-check-card" class="hidden">
@@ -75,14 +75,14 @@
           </div>
         </div>
 
-        <button type="button" id="btn-create-deal" class="btn btn-cyan">Создать защищённую сделку</button>
+        <button type="button" id="btn-create-deal" class="btn btn-cyan">🛡️ Создать защищённую сделку</button>
       </div>
 
       <div class="card">
         <h2>Открыть сделку по коду</h2>
         <div style="display:flex; gap:8px;">
           <input id="open-code-input" class="input" style="margin-bottom:0;" placeholder="SD-XXXXXX" />
-          <button type="button" id="btn-open-code" class="btn btn-gold" style="width:auto; padding:0 16px;">Открыть</button>
+          <button type="button" id="btn-open-code" class="btn btn-gold" style="width:auto; padding:0 16px;">↗️ Открыть</button>
         </div>
       </div>
     </section>
@@ -145,7 +145,55 @@
       </div>
     </section>
 
-    <!-- TAB 3: PROFILE -->
+    <!-- TAB 3: WALLET -->
+    <section id="view-wallet" class="hidden">
+      <div class="card card-gold">
+        <div class="section-kicker"><span>SNAPDEAL WALLET</span><span id="wallet-vip" class="badge badge-gold">STANDARD</span></div>
+        <div class="wallet-balance"><strong id="wallet-available">0.000 TON</strong><span>Доступный баланс</span></div>
+        <div class="wallet-mini-grid">
+          <div><span>В резерве</span><strong id="wallet-locked">0 TON</strong></div>
+          <div><span>Всего</span><strong id="wallet-total">0 TON</strong></div>
+        </div>
+        <button type="button" id="btn-wallet-refresh" class="btn btn-ghost">↻ Обновить баланс</button>
+      </div>
+      <div class="card">
+        <h2>➕ Пополнить баланс</h2>
+        <p class="wallet-hint">Создайте уникальный платёжный комментарий и отправьте TON на указанный адрес. Зачисление произойдёт после подтверждения транзакции в сети.</p>
+        <label class="label">Сумма пополнения (минимум 10 TON)</label>
+        <input id="wallet-deposit-amount" class="input" type="number" min="10" step="0.1" placeholder="10" />
+        <button type="button" id="btn-wallet-deposit" class="btn btn-cyan">📥 Создать реквизиты</button>
+        <div id="wallet-deposit-instructions" class="wallet-instructions hidden"></div>
+      </div>
+      <div class="card">
+        <h2>↗️ Вывести TON</h2>
+        <label class="label">Сумма</label>
+        <input id="wallet-withdraw-amount" class="input" type="number" min="1" step="0.1" placeholder="1" />
+        <label class="label">TON-адрес получателя</label>
+        <input id="wallet-withdraw-address" class="input" placeholder="EQ... или UQ..." />
+        <button type="button" id="btn-wallet-withdraw" class="btn btn-gold">📤 Создать заявку на вывод</button>
+        <p class="wallet-hint">Заявка резервирует сумму и проходит ручную проверку администратором. Перевод выполняется оператором после проверки.</p>
+      </div>
+      <div class="card">
+        <h2>📜 История баланса</h2>
+        <div id="wallet-history" class="wallet-history">Загрузка...</div>
+      </div>
+      <div class="card">
+        <h2>🎁 Приглашай друзей</h2>
+        <p class="wallet-hint">Получай бонус с комиссии завершённых сделок приглашённых пользователей.</p>
+        <div id="referral-link" class="wallet-instructions">Загрузка ссылки...</div>
+        <div class="summary-row"><span>Приглашено:</span><strong id="referral-count">0</strong></div>
+        <div class="summary-row"><span>Начислено:</span><strong id="referral-earned">0 TON</strong></div>
+        <button type="button" id="btn-referral-copy" class="btn btn-ghost">🔗 Скопировать ссылку</button>
+      </div>
+      <div id="admin-panel" class="card hidden">
+        <h2>🛠️ Админ-панель</h2>
+        <div id="admin-overview" class="wallet-mini-grid"></div>
+        <h3>Заявки на вывод</h3><div id="admin-withdrawals" class="wallet-history"></div>
+        <h3>Открытые споры</h3><div id="admin-disputes" class="wallet-history"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PROFILE -->
     <section id="view-profile" class="hidden">
       <div class="card card-gold">
         <h2>Профиль SnapDeal</h2>
@@ -158,9 +206,10 @@
   </main>
 
   <nav class="tabbar">
-    <button type="button" class="tab-btn active" data-tab="create">Новая сделка</button>
-    <button type="button" class="tab-btn" data-tab="list">Мои сделки</button>
-    <button type="button" class="tab-btn" data-tab="profile">Профиль</button>
+    <button type="button" class="tab-btn active" data-tab="create">🛡️ Новая сделка</button>
+    <button type="button" class="tab-btn" data-tab="list">📂 Мои сделки</button>
+    <button type="button" class="tab-btn" data-tab="wallet">💎 Кошелёк</button>
+    <button type="button" class="tab-btn" data-tab="profile">👤 Профиль</button>
   </nav>
 
   <script src="/static/app.js"></script>
