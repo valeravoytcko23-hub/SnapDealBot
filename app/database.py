@@ -348,7 +348,7 @@ class Database:
                         ton_payout_tx = $3,
                         fee_payout_tx = $4,
                         updated_at = NOW()
-                    WHERE deal_code = $1
+                    WHERE deal_code = $1 AND status IN ('paid', 'payout_nft_sent', 'payout_ton_sent')
                     RETURNING *;
                     """,
                     deal_code,
