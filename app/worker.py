@@ -44,7 +44,8 @@ async def process_blockchain_events() -> None:
                     except Exception:
                         norm_nft = nft_addr
 
-                    deal = await db.confirm_nft_deposit(norm_nft, unique_tx_id)
+                    sender = (nft_transfer.get("sender") or {}).get("address") or ""
+                    deal = await db.confirm_nft_deposit(norm_nft, unique_tx_id, sender)
                     if deal:
                         logger.info("NFT deposited for deal %s (tx=%s)", deal["deal_code"], unique_tx_id)
                         await notify_deal_users(
@@ -71,7 +72,8 @@ async def process_blockchain_events() -> None:
                 amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                 amount_ton = (amount_nano / NANO).quantize(Decimal("0.0001"))
 
-                deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton)
+                sender = (ton_transfer.get("sender") or {}).get("address") or ""
+                deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton, sender)
                 if deal:
                     logger.info("Payment received for deal %s (%s TON)", deal_code, amount_ton)
                     await notify_deal_users(
@@ -80,18 +82,18 @@ async def process_blockchain_events() -> None:
                         f"Сделка: <code>{deal_code}</code>\n"
                         f"Запускаем автоматическую отправку NFT покупателю и TON продавцу...",
                     )
+                    if not settings.ENABLE_AUTOMATIC_PAYOUTS:
+                        await notify_deal_users(deal, f"🛡 Оплата по сделке {deal_code} подтверждена. Автоматические выплаты отключены до проверки Testnet.")
+                        continue
                     try:
+                        # NFT, seller TON and fee are separate on-chain transactions, not atomic.
                         nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(deal)
                         completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
                         if completed:
-                            await notify_deal_users(
-                                completed,
-                                f"🎉 <b>Сделка {deal_code} успешно завершена!</b>\n\n"
-                                f"• NFT отправлен на кошелёк покупателя\n"
-                                f"• Выплата {completed['price_ton']} TON отправлена продавцу",
-                            )
+                            await notify_deal_users(completed, f"🎉 Выплаты по сделке {deal_code} отправлены. Проверьте транзакции в блокчейне.")
                     except Exception as payout_exc:
                         logger.exception("Payout failed for deal %s: %s", deal_code, payout_exc)
+                        await notify_deal_users(deal, f"⚠️ Выплата по сделке {deal_code} требует ручной проверки. Не отправляйте повторную оплату.")
 
 
 async def watcher_loop(stop_event: asyncio.Event) -> None:
