@@ -1,0 +1,187 @@
+import asyncio
+import logging
+import re
+from decimal import Decimal
+import httpx
+from tonutils.client import TonapiClient
+from tonutils.wallet import WalletV4R2
+from tonutils.utils import Address
+from app.config import settings
+
+logger = logging.getLogger("snapdeal.ton")
+
+NANO = Decimal("1000000000")
+
+
+def normalize_ton_address(raw_input: str) -> str:
+    text = raw_input.strip()
+    match = re.search(r"(EQ[A-Za-z0-9_-]{46}|UQ[A-Za-z0-9_-]{46}|0:[a-fA-F0-9]{64})", text)
+    if match:
+        text = match.group(1)
+    addr = Address(text)
+    return addr.to_str(is_user_friendly=True, is_bounceable=True)
+
+
+def addresses_equal(addr1: str | None, addr2: str | None) -> bool:
+    if not addr1 or not addr2:
+        return False
+    try:
+        return Address(addr1).to_str(False) == Address(addr2).to_str(False)
+    except Exception:
+        return addr1.strip() == addr2.strip()
+
+
+class TonService:
+    def __init__(self) -> None:
+        self._client: TonapiClient | None = None
+        self._wallet: WalletV4R2 | None = None
+        self._escrow_address: str = ""
+
+    def init_wallet(self) -> str:
+        if not settings.TONAPI_KEY:
+            logger.warning("TONAPI_KEY is empty — blockchain queries will fail until configured")
+        is_testnet = settings.TON_NETWORK.lower() == "testnet"
+        self._client = TonapiClient(api_key=settings.TONAPI_KEY, is_testnet=is_testnet)
+
+        if settings.ESCROW_MNEMONIC:
+            words = settings.ESCROW_MNEMONIC.strip().split()
+            wallet, _, _, _ = WalletV4R2.from_mnemonic(self._client, words)
+            self._wallet = wallet
+            self._escrow_address = wallet.address.to_str(is_user_friendly=True, is_bounceable=False)
+            logger.info("Escrow wallet initialized: %s", self._escrow_address)
+        else:
+            logger.warning("ESCROW_MNEMONIC is empty — payouts disabled until configured")
+        return self._escrow_address
+
+    @property
+    def escrow_address(self) -> str:
+        if not self._escrow_address and settings.ESCROW_MNEMONIC:
+            self.init_wallet()
+        return self._escrow_address
+
+    def _headers(self) -> dict[str, str]:
+        headers = {"Accept": "application/json"}
+        if settings.TONAPI_KEY:
+            headers["Authorization"] = f"Bearer {settings.TONAPI_KEY}"
+        return headers
+
+    async def get_nft_info(self, nft_input: str) -> dict:
+        nft_address = normalize_ton_address(nft_input)
+        url = f"{settings.tonapi_base_url}/v2/nfts/{nft_address}"
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(url, headers=self._headers())
+            if resp.status_code == 404:
+                raise ValueError("NFT не найден в сети TON")
+            resp.raise_for_status()
+            data = resp.json()
+
+        metadata = data.get("metadata") or {}
+        collection = data.get("collection") or {}
+        owner = data.get("owner") or {}
+        previews = data.get("previews") or []
+
+        image_url = ""
+        if previews:
+            image_url = previews[-1].get("url", "")
+        if not image_url:
+            image_url = metadata.get("image", "")
+
+        collection_addr = collection.get("address")
+        if collection_addr:
+            try:
+                collection_addr = Address(collection_addr).to_str(is_user_friendly=True, is_bounceable=True)
+            except Exception:
+                pass
+
+        owner_addr = owner.get("address")
+        if owner_addr:
+            try:
+                owner_addr = Address(owner_addr).to_str(is_user_friendly=True, is_bounceable=False)
+            except Exception:
+                pass
+
+        trust = str(data.get("trust") or "").lower()
+        verified = bool(data.get("verified")) or trust == "whitelist"
+
+        return {
+            "nft_address": nft_address,
+            "nft_name": metadata.get("name") or f"NFT {nft_address[:6]}...{nft_address[-4:]}",
+            "description": metadata.get("description") or "",
+            "image": image_url,
+            "collection_address": collection_addr,
+            "collection_name": collection.get("name") or "Без коллекции",
+            "owner_address": owner_addr,
+            "verified": verified,
+            "trust": trust or "unknown",
+            "sale": data.get("sale"),
+        }
+
+    async def fetch_escrow_events(self, limit: int = 30) -> list[dict]:
+        if not self.escrow_address or not settings.TONAPI_KEY:
+            return []
+        url = f"{settings.tonapi_base_url}/v2/accounts/{self.escrow_address}/events"
+        params = {"limit": limit}
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(url, params=params, headers=self._headers())
+            if resp.status_code != 200:
+                logger.warning("TonAPI events status %s: %s", resp.status_code, resp.text[:200])
+                return []
+            data = resp.json()
+            return data.get("events") or []
+
+    async def is_nft_owned_by_escrow(self, nft_address: str) -> bool:
+        try:
+            info = await self.get_nft_info(nft_address)
+            return addresses_equal(info.get("owner_address"), self.escrow_address)
+        except Exception as exc:
+            logger.error("Failed checking NFT ownership %s: %s", nft_address, exc)
+            return False
+
+    async def transfer_nft(self, nft_address: str, destination_wallet: str) -> str:
+        if not self._wallet:
+            raise RuntimeError("Escrow wallet is not initialized")
+        tx_hash = await self._wallet.transfer_nft(
+            destination=destination_wallet,
+            nft_address=nft_address,
+            amount=0.05,
+        )
+        return str(tx_hash)
+
+    async def transfer_ton(self, destination_wallet: str, amount_ton: Decimal, comment: str = "") -> str:
+        if not self._wallet:
+            raise RuntimeError("Escrow wallet is not initialized")
+        tx_hash = await self._wallet.transfer(
+            destination=destination_wallet,
+            amount=float(amount_ton),
+            body=comment,
+        )
+        return str(tx_hash)
+
+    async def execute_atomic_payout(self, deal: dict) -> tuple[str, str, str]:
+        nft_tx = await self.transfer_nft(
+            nft_address=deal["nft_address"],
+            destination_wallet=deal["buyer_wallet"],
+        )
+        await asyncio.sleep(3)
+
+        seller_amount = Decimal(str(deal["price_ton"]))
+        ton_tx = await self.transfer_ton(
+            destination_wallet=deal["seller_wallet"],
+            amount_ton=seller_amount,
+            comment=f"SnapDeal {deal['deal_code']} payout",
+        )
+        await asyncio.sleep(3)
+
+        fee_amount = Decimal(str(deal["fee_ton"]))
+        fee_tx = "skipped"
+        if settings.FEE_WALLET and fee_amount > 0:
+            fee_tx = await self.transfer_ton(
+                destination_wallet=settings.FEE_WALLET,
+                amount_ton=fee_amount,
+                comment=f"SnapDeal {deal['deal_code']} fee",
+            )
+
+        return nft_tx, ton_tx, fee_tx
+
+
+ton_service = TonService()
