@@ -67,6 +67,9 @@ async def process_blockchain_events() -> None:
                 comment = str(ton_transfer.get("comment") or "").strip()
                 deposit_match = re.search(r"\bSDW-[A-F0-9]{16}\b", comment, re.IGNORECASE)
                 if deposit_match:
+                    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+                        logger.warning("Ignoring wallet deposit while mainnet custody is disabled")
+                        continue
                     amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                     amount_ton = amount_nano / NANO
                     sender = (ton_transfer.get("sender") or {}).get("address")
@@ -104,6 +107,13 @@ async def process_blockchain_events() -> None:
                         f"Сделка: <code>{deal_code}</code>\n"
                         f"Запускаем автоматическую отправку NFT покупателю и TON продавцу...",
                     )
+                    if settings.TON_NETWORK.lower() != "testnet" and not settings.PAYOUT_AUTOMATION_ENABLED:
+                        logger.warning("Mainnet payout automation disabled for deal %s; funds remain on escrow for manual reconciliation", deal_code)
+                        await notify_deal_users(
+                            deal,
+                            f"🛡️ Оплата по сделке {deal_code} подтверждена. Выплата временно удерживается для ручной проверки гарантом."
+                        )
+                        continue
                     try:
                         nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(deal)
                         completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
