@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SnapDeal — TON NFT Escrow</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://unpkg.com/@tonconnect/ui@2.0.9/dist/tonconnect-ui.min.js"></script>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <div class="brand-badge">SD</div>
+      <div>
+        <div class="brand-title">SnapDeal</div>
+        <div class="brand-sub">AI NFT Escrow • TON</div>
+      </div>
+    </div>
+    <div id="ton-connect-btn"></div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <main class="container">
+    <!-- TAB 1: CREATE OR OPEN DEAL -->
+    <section id="view-create">
+      <div class="card card-gold">
+        <h2>Создать NFT-сделку</h2>
+        <div class="role-switch">
+          <button type="button" class="role-btn active" data-role="seller" id="role-seller">Я продаю NFT</button>
+          <button type="button" class="role-btn" data-role="buyer" id="role-buyer">Я покупаю NFT</button>
+        </div>
+
+        <label class="label">Адрес NFT или ссылка (Getgems / Tonviewer)</label>
+        <div style="display:flex; gap:8px;">
+          <input id="nft-input" class="input" placeholder="EQ... или https://getgems.io/..." />
+          <button type="button" id="btn-check-nft" class="btn btn-ghost" style="width:auto; padding:0 14px; height:42px;">ИИ-Чек</button>
+        </div>
+
+        <div id="nft-check-card" class="hidden">
+          <div class="nft-preview">
+            <img id="preview-img" src="/static/icon.svg" alt="NFT" />
+            <div>
+              <div id="preview-name" style="font-weight:700; font-size:14px;">NFT</div>
+              <div id="preview-col" style="font-size:12px; color:var(--muted); margin:2px 0 5px;">Коллекция</div>
+              <span id="preview-badge" class="badge badge-gold">Проверка</span>
+            </div>
+          </div>
+          <div id="preview-ai-text" style="font-size:12px; color:var(--cyan); margin-bottom:12px;"></div>
+        </div>
+
+        <label class="label">Цена сделки для продавца (TON)</label>
+        <input id="price-input" class="input" type="number" step="0.1" min="0.1" placeholder="Например: 15" />
+
+        <label class="label">Условия / комментарий (необязательно)</label>
+        <input id="terms-input" class="input" placeholder="Например: Передача подарка без задержек" />
+
+        <div class="card" style="background:var(--surface-2); padding:12px; margin-bottom:12px;">
+          <div class="summary-row"><span>Продавец получит:</span><strong id="calc-seller">0 TON</strong></div>
+          <div class="summary-row"><span>Комиссия SnapDeal (5%, мин 0.2):</span><strong id="calc-fee" style="color:var(--gold);">0.2 TON</strong></div>
+          <div class="summary-row"><span>Резерв сети TON (газ):</span><strong id="calc-gas">0.15 TON</strong></div>
+          <div class="summary-row" style="border-top:1px solid rgba(255,255,255,0.08); margin-top:6px; padding-top:8px;">
+            <span>Итого оплата покупателя:</span><strong id="calc-total" style="color:var(--cyan);">0 TON</strong>
+          </div>
+        </div>
+
+        <button type="button" id="btn-create-deal" class="btn btn-cyan">Создать защищённую сделку</button>
+      </div>
+
+      <div class="card">
+        <h2>Открыть сделку по коду</h2>
+        <div style="display:flex; gap:8px;">
+          <input id="open-code-input" class="input" style="margin-bottom:0;" placeholder="SD-XXXXXX" />
+          <button type="button" id="btn-open-code" class="btn btn-gold" style="width:auto; padding:0 16px;">Открыть</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- DEAL ROOM VIEW -->
+    <section id="view-deal" class="hidden">
+      <div class="card card-gold">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div>
+            <span class="badge badge-gold" id="deal-code-badge">SD-XXXXXX</span>
+            <span class="badge badge-cyan" id="deal-status-badge" style="margin-left:6px;">created</span>
+          </div>
+          <button type="button" id="btn-back-list" class="btn btn-ghost" style="width:auto; padding:6px 10px; font-size:12px;">← Назад</button>
+        </div>
+
+        <div class="nft-preview">
+          <img id="deal-img" src="/static/icon.svg" alt="NFT" />
+          <div>
+            <div id="deal-nft-name" style="font-weight:700; font-size:15px;">NFT</div>
+            <div id="deal-col-name" style="font-size:12px; color:var(--muted);">Коллекция</div>
+            <div id="deal-ai-badge" style="margin-top:4px;"></div>
+          </div>
+        </div>
+
+        <div id="deal-ai-summary" style="font-size:12px; color:var(--cyan); margin-bottom:10px;"></div>
+
+        <div class="stepper">
+          <div class="step-pill" id="step-1">1. NFT у бота</div>
+          <div class="step-pill" id="step-2">2. Оплата TON</div>
+          <div class="step-pill" id="step-3">3. Обмен</div>
+        </div>
+
+        <div id="deal-timer" class="timer-box hidden">Осталось времени: 20:00</div>
+
+        <div style="background:var(--surface-2); border-radius:12px; padding:11px; margin-bottom:12px;">
+          <div class="summary-row"><span>Цена продавца:</span><strong id="deal-price">0 TON</strong></div>
+          <div class="summary-row"><span>Комиссия (5%, мин 0.2):</span><strong id="deal-fee" style="color:var(--gold);">0 TON</strong></div>
+          <div class="summary-row"><span>Итого к оплате покупателем:</span><strong id="deal-total" style="color:var(--cyan);">0 TON</strong></div>
+        </div>
+
+        <div id="deal-actions" style="display:flex; flex-direction:column; gap:8px;"></div>
+      </div>
+
+      <!-- AI ASSISTANT INSIDE DEAL -->
+      <div class="card">
+        <h2>ИИ-помощник сделки</h2>
+        <div id="chat-box" class="chat-box"></div>
+        <div style="display:flex; gap:8px;">
+          <input id="ai-chat-input" class="input" style="margin-bottom:0;" placeholder="Спросить ИИ о статусе, рисках или шагах..." />
+          <button type="button" id="btn-ai-send" class="btn btn-cyan" style="width:auto; padding:0 14px;">→</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MY DEALS -->
+    <section id="view-list" class="hidden">
+      <div class="card">
+        <h2>Мои сделки</h2>
+        <div id="deals-list-container" style="font-size:13px; color:var(--muted);">Загрузка...</div>
+      </div>
+    </section>
+
+    <!-- TAB 3: PROFILE -->
+    <section id="view-profile" class="hidden">
+      <div class="card card-gold">
+        <h2>Профиль SnapDeal</h2>
+        <div class="summary-row"><span>Пользователь:</span><strong id="prof-user">—</strong></div>
+        <div class="summary-row"><span>Завершено сделок:</span><strong id="prof-count" style="color:var(--gold);">0</strong></div>
+        <div class="summary-row"><span>Кошелёк TON:</span><strong id="prof-wallet">Не подключён</strong></div>
+        <div class="summary-row"><span>Сейф-гарант бота:</span><strong id="prof-escrow" style="font-size:11px;">—</strong></div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button type="button" class="tab-btn active" data-tab="create">Новая сделка</button>
+    <button type="button" class="tab-btn" data-tab="list">Мои сделки</button>
+    <button type="button" class="tab-btn" data-tab="profile">Профиль</button>
+  </nav>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

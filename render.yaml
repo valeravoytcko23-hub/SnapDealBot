@@ -1,0 +1,40 @@
+services:
+  - type: web
+    name: snapdeal-escrow
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: BOT_TOKEN
+        sync: false
+      - key: BOT_USERNAME
+        sync: false
+      - key: WEBAPP_URL
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: TONAPI_KEY
+        sync: false
+      - key: TON_NETWORK
+        value: mainnet
+      - key: ESCROW_MNEMONIC
+        sync: false
+      - key: FEE_WALLET
+        sync: false
+      - key: AI_API_KEY
+        sync: false
+      - key: AI_BASE_URL
+        value: https://api.proxyapi.ru/openai/v1
+      - key: AI_MODEL
+        value: gpt-4o-mini
+      - key: COMMISSION_PERCENT
+        value: "5.0"
+      - key: MIN_COMMISSION_TON
+        value: "0.2"
+      - key: GAS_RESERVE_TON
+        value: "0.15"
+      - key: STEP_TIMEOUT_MINUTES
+        value: "20"
