@@ -15,6 +15,12 @@ class Settings(BaseSettings):
     TONAPI_KEY: str = ""
     ESCROW_MNEMONIC: str = ""
     FEE_WALLET: str = ""
+    WALLET_DEPOSIT_ADDRESS: str = ""
+    WALLET_DEPOSIT_FEE_PERCENT: Decimal = Decimal("0.5")
+    WALLET_MIN_DEPOSIT_TON: Decimal = Decimal("10")
+    WALLET_MIN_WITHDRAW_TON: Decimal = Decimal("1")
+    WALLET_REFERRAL_REWARD_PERCENT: Decimal = Decimal("10")
+    ADMIN_TG_IDS: str = ""
 
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
     MIN_COMMISSION_TON: Decimal = Decimal("0.2")
