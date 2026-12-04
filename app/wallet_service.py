@@ -108,6 +108,8 @@ class WalletService:
                 "volume_ton": str(volume), "referrals": int(referral_count or 0),
                 "referral_code": str(user_id),
                 "network": settings.TON_NETWORK,
+                "minimum_deposit_ton": str(settings.WALLET_MIN_DEPOSIT_TON),
+                "minimum_withdraw_ton": str(settings.WALLET_MIN_WITHDRAW_TON),
             }
 
     async def history(self, user_id: int, limit: int = 50) -> list[dict]:
