@@ -44,7 +44,7 @@ async def process_blockchain_events() -> None:
                     except Exception:
                         norm_nft = nft_addr
 
-                    deal = await db.confirm_nft_deposit(norm_nft, unique_tx_id)
+                    deal = await db.confirm_nft_deposit(norm_nft, sender, unique_tx_id)
                     if deal:
                         logger.info("NFT deposited for deal %s (tx=%s)", deal["deal_code"], unique_tx_id)
                         await notify_deal_users(
