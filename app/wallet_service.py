@@ -36,7 +36,7 @@ class WalletService:
         return {
             "intent_id": row["id"], "memo": row["memo"],
             "expires_at": row["expires_at"].isoformat(),
-            "address": settings.WALLET_DEPOSIT_ADDRESS or settings.FEE_WALLET or "",
+            "address": settings.WALLET_DEPOSIT_ADDRESS,
             "network": settings.TON_NETWORK,
             "minimum_ton": str(settings.WALLET_MIN_DEPOSIT_TON),
             "fee_percent": str(settings.WALLET_DEPOSIT_FEE_PERCENT),
@@ -240,6 +240,46 @@ class WalletService:
                     """INSERT INTO wallet_ledger(user_id,entry_type,locked_delta,idempotency_key,reference_type,reference_id,details)
                        VALUES($1,'withdrawal_paid',$2,$3,'withdrawal',$4,jsonb_build_object('tx_hash',$5::text))""",
                     row["user_id"], -row["amount_ton"], f"withdrawal-paid:{withdrawal_id}", str(withdrawal_id), tx_hash
+                )
+
+
+    async def attach_referral(self, user_id: int, referrer_id: int) -> bool:
+        if user_id == referrer_id:
+            return False
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            referrer = await conn.fetchval("SELECT id FROM users WHERE id=$1", referrer_id)
+            if not referrer:
+                return False
+            result = await conn.execute(
+                "UPDATE users SET referred_by=$2 WHERE id=$1 AND referred_by IS NULL",
+                user_id, referrer_id
+            )
+            return result.endswith("1")
+
+    async def admin_disputes(self, limit: int = 100) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT d.*,u.username FROM deal_disputes d
+                   JOIN users u ON u.id=d.opened_by
+                   WHERE d.status='open' ORDER BY d.created_at LIMIT $1""", limit
+            )
+            return [{"id":r["id"],"deal_code":r["deal_code"],"opened_by":r["opened_by"],
+                     "username":r["username"],"reason":r["reason"],"status":r["status"],
+                     "created_at":r["created_at"].isoformat()} for r in rows]
+
+    async def resolve_dispute(self, dispute_id: int, admin_id: int, resolution: str) -> None:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM deal_disputes WHERE id=$1 FOR UPDATE", dispute_id)
+                if not row or row["status"] != "open":
+                    raise ValueError("Спор не найден или уже закрыт")
+                await conn.execute(
+                    """UPDATE deal_disputes SET status='resolved',resolution=$2,
+                       resolved_by=$3,resolved_at=NOW() WHERE id=$1""",
+                    dispute_id, resolution[:2000], admin_id
                 )
 
 
