@@ -34,7 +34,8 @@ Opening a dispute changes the deal to `disputed`, preventing the normal payment 
 
 ## Known rollout limitations
 
-- The internal wallet is currently a top-up/withdrawal balance and referral reward ledger; existing deal payments still use the established TON Connect escrow flow.
+- Buyers can fund a deal from internal available balance. The buyer amount is held, the NFT is sent and ownership is checked, then seller proceeds are credited to the seller's internal balance; platform fee and gas reserve are tracked separately. Existing external payments still use TON Connect.
 - Mainnet payout automation remains disabled by default because NFT and TON transfers are sequential and require a durable per-step recovery/reconciliation state machine.
 - TonAPI watcher pagination/cursor persistence and unmatched deposit review are required before relying on the wallet for unrestricted mainnet custody.
 - VIP tiers are calculated from completed deal count or cumulative deal volume; tier discounts are applied to new deal fees (Silver 5%, Gold 10%, Platinum 15% by default).
+- Referral rewards are credited only from internal-wallet deal platform reserves; external-chain deal fees are paid out to the configured fee wallet and do not fund internal referral liabilities.
