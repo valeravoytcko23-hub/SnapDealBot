@@ -248,7 +248,7 @@ class Database:
             details,
         )
 
-    async def confirm_nft_deposit(self, nft_address: str, tx_hash: str) -> dict | None:
+    async def confirm_nft_deposit(self, nft_address: str, sender_wallet: str, tx_hash: str) -> dict | None:
         assert self.pool is not None
         expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.STEP_TIMEOUT_MINUTES)
         async with self.pool.acquire() as conn:
@@ -261,11 +261,13 @@ class Database:
                     """
                     SELECT * FROM deals
                     WHERE nft_address = $1 AND status = 'awaiting_nft'
+                      AND seller_wallet = $2
                     ORDER BY created_at DESC
                     LIMIT 1
                     FOR UPDATE;
                     """,
                     nft_address,
+                    sender_wallet,
                 )
                 if not row:
                     return None
