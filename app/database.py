@@ -2,7 +2,7 @@ import pathlib
 import random
 import string
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_UP
 import asyncpg
 from tonutils.utils import Address
 from app.config import settings
@@ -92,6 +92,15 @@ class Database:
         buyer_wallet = creator_wallet if creator_role == "buyer" else None
 
         async with self.pool.acquire() as conn:
+            vip_tier = await conn.fetchval("SELECT vip_tier FROM users WHERE id=$1", creator_id) or "standard"
+            vip_discount = {
+                "silver": settings.VIP_SILVER_DISCOUNT_PERCENT,
+                "gold": settings.VIP_GOLD_DISCOUNT_PERCENT,
+                "platinum": settings.VIP_PLATINUM_DISCOUNT_PERCENT,
+            }.get(vip_tier, Decimal("0"))
+            if vip_discount > 0:
+                amounts["fee_ton"] = (amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_UP)
+                amounts["total_buyer_ton"] = (amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]).quantize(Decimal("0.0001"))
             for _ in range(10):
                 deal_code = self._generate_code()
                 exists = await conn.fetchval("SELECT 1 FROM deals WHERE deal_code = $1", deal_code)
