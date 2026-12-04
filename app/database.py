@@ -180,7 +180,9 @@ class Database:
                     raise ValueError("Сделка не найдена")
                 deal = dict(row)
                 if deal["status"] != "created":
-                    return deal
+                    if user_id in (deal.get("seller_id"), deal.get("buyer_id")):
+                        return deal
+                    raise ValueError("Сделка уже недоступна для присоединения")
                 if deal["creator_id"] == user_id:
                     raise ValueError("Нельзя присоединиться к своей же сделке в роли второго участника")
 
