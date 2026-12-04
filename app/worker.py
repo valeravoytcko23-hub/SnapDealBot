@@ -12,6 +12,13 @@ logger = logging.getLogger("snapdeal.worker")
 DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
+def _address_value(value) -> str:
+    """Normalize TONAPI address fields across object and string response shapes."""
+    if isinstance(value, dict):
+        value = value.get("address") or value.get("account_address") or ""
+    return str(value or "").strip()
+
+
 async def process_blockchain_events() -> None:
     events = await ton_service.fetch_escrow_events(limit=30)
     escrow_addr = ton_service.escrow_address
@@ -36,7 +43,7 @@ async def process_blockchain_events() -> None:
 
             if action_type == "NftItemTransfer":
                 nft_transfer = action.get("NftItemTransfer") or {}
-                recipient = (nft_transfer.get("recipient") or {}).get("address")
+                recipient = _address_value(nft_transfer.get("recipient"))
                 nft_addr = nft_transfer.get("nft")
                 if nft_addr and addresses_equal(recipient, escrow_addr):
                     try:
@@ -44,7 +51,7 @@ async def process_blockchain_events() -> None:
                     except Exception:
                         norm_nft = nft_addr
 
-                    sender = (nft_transfer.get("sender") or {}).get("address") or ""
+                    sender = _address_value(nft_transfer.get("sender"))
                     deal = await db.confirm_nft_deposit(norm_nft, unique_tx_id, sender)
                     if deal:
                         logger.info("NFT deposited for deal %s (tx=%s)", deal["deal_code"], unique_tx_id)
@@ -59,7 +66,7 @@ async def process_blockchain_events() -> None:
 
             elif action_type == "TonTransfer":
                 ton_transfer = action.get("TonTransfer") or {}
-                recipient = (ton_transfer.get("recipient") or {}).get("address")
+                recipient = _address_value(ton_transfer.get("recipient"))
                 if not addresses_equal(recipient, escrow_addr):
                     continue
 
@@ -72,7 +79,7 @@ async def process_blockchain_events() -> None:
                 amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                 amount_ton = (amount_nano / NANO).quantize(Decimal("0.0001"))
 
-                sender = (ton_transfer.get("sender") or {}).get("address") or ""
+                sender = _address_value(ton_transfer.get("sender"))
                 deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton, sender)
                 if deal:
                     logger.info("Payment received for deal %s (%s TON)", deal_code, amount_ton)
@@ -82,18 +89,16 @@ async def process_blockchain_events() -> None:
                         f"Сделка: <code>{deal_code}</code>\n"
                         f"Запускаем автоматическую отправку NFT покупателю и TON продавцу...",
                     )
-                    if not settings.ENABLE_AUTOMATIC_PAYOUTS:
-                        await notify_deal_users(deal, f"🛡 Оплата по сделке {deal_code} подтверждена. Автоматические выплаты отключены до проверки Testnet.")
-                        continue
-                    try:
-                        # NFT, seller TON and fee are separate on-chain transactions, not atomic.
-                        nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(deal)
-                        completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
-                        if completed:
-                            await notify_deal_users(completed, f"🎉 Выплаты по сделке {deal_code} отправлены. Проверьте транзакции в блокчейне.")
-                    except Exception as payout_exc:
-                        logger.exception("Payout failed for deal %s: %s", deal_code, payout_exc)
-                        await notify_deal_users(deal, f"⚠️ Выплата по сделке {deal_code} требует ручной проверки. Не отправляйте повторную оплату.")
+                    # Payouts are deliberately fail-closed. NFT and TON transfers are
+                    # separate on-chain operations; there is no durable idempotent
+                    # recovery/reconciliation state machine yet. Never auto-send funds.
+                    await notify_deal_users(
+                        deal,
+                        f"🛡 Оплата по сделке {deal_code} подтверждена и зафиксирована. "
+                        "Автоматические выплаты временно отключены до внедрения и тестирования "
+                        "безопасного механизма восстановления. Не отправляйте повторную оплату.",
+                    )
+                    continue
 
 
 async def watcher_loop(stop_event: asyncio.Event) -> None:
