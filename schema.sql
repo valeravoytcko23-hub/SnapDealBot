@@ -73,3 +73,91 @@ CREATE TABLE IF NOT EXISTS deal_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_deal_messages_code ON deal_messages(deal_code, created_at);
+
+
+-- SnapDeal wallet, audit ledger, disputes and referrals.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referral_code VARCHAR(20);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS referred_by BIGINT REFERENCES users(id);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS vip_tier VARCHAR(16) NOT NULL DEFAULT 'standard';
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code) WHERE referral_code IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS wallet_accounts (
+    user_id BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    available_ton NUMERIC(24,9) NOT NULL DEFAULT 0 CHECK (available_ton >= 0),
+    locked_ton NUMERIC(24,9) NOT NULL DEFAULT 0 CHECK (locked_ton >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_deposit_intents (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    memo VARCHAR(40) NOT NULL UNIQUE,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','credited','expired','under_review')),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_deposit_intents_pending ON wallet_deposit_intents(memo, status);
+
+CREATE TABLE IF NOT EXISTS wallet_deposits (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    intent_id BIGINT NOT NULL UNIQUE REFERENCES wallet_deposit_intents(id),
+    chain_tx_id TEXT NOT NULL UNIQUE,
+    sender_wallet TEXT,
+    gross_ton NUMERIC(24,9) NOT NULL,
+    fee_ton NUMERIC(24,9) NOT NULL,
+    credited_ton NUMERIC(24,9) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_withdrawals (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    amount_ton NUMERIC(24,9) NOT NULL CHECK (amount_ton > 0),
+    destination_wallet TEXT NOT NULL,
+    status VARCHAR(24) NOT NULL DEFAULT 'pending_review'
+      CHECK (status IN ('pending_review','approved','paid','rejected','manual_review')),
+    payout_tx TEXT UNIQUE,
+    reviewed_by BIGINT REFERENCES users(id),
+    review_note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status ON wallet_withdrawals(status, created_at);
+
+CREATE TABLE IF NOT EXISTS wallet_ledger (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id),
+    entry_type VARCHAR(32) NOT NULL,
+    available_delta NUMERIC(24,9) NOT NULL DEFAULT 0,
+    locked_delta NUMERIC(24,9) NOT NULL DEFAULT 0,
+    reference_type VARCHAR(24),
+    reference_id TEXT,
+    idempotency_key TEXT NOT NULL UNIQUE,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_ledger_user_time ON wallet_ledger(user_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS deal_disputes (
+    id BIGSERIAL PRIMARY KEY,
+    deal_code VARCHAR(16) NOT NULL UNIQUE REFERENCES deals(deal_code),
+    opened_by BIGINT NOT NULL REFERENCES users(id),
+    reason TEXT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'open' CHECK (status IN ('open','resolved','rejected')),
+    resolution TEXT,
+    resolved_by BIGINT REFERENCES users(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS referral_rewards (
+    id BIGSERIAL PRIMARY KEY,
+    referrer_id BIGINT NOT NULL REFERENCES users(id),
+    referred_id BIGINT NOT NULL REFERENCES users(id),
+    deal_code VARCHAR(16) NOT NULL REFERENCES deals(deal_code),
+    amount_ton NUMERIC(24,9) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(referrer_id, referred_id, deal_code)
+);
