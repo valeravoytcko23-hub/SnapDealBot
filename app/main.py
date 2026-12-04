@@ -198,7 +198,8 @@ async def api_get_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_us
     deal = await db.get_deal(deal_code)
     if not deal:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
-    messages = await db.get_deal_messages(deal_code)
+    is_participant = int(tg_user["id"]) in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id"))
+    messages = await db.get_deal_messages(deal_code) if is_participant else []
     return {
         "deal": serialize_deal(deal),
         "messages": [
@@ -285,6 +286,8 @@ async def api_deal_ai_chat(
     deal = await db.get_deal(deal_code)
     if not deal:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
+        raise HTTPException(status_code=403, detail="Доступ к чату есть только у участников сделки")
 
     role = "participant"
     if user_id == deal.get("seller_id"):

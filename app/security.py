@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import json
+import time
 from urllib.parse import parse_qsl
 from fastapi import HTTPException, Header
 from app.config import settings
@@ -21,6 +22,15 @@ def verify_telegram_init_data(init_data: str) -> dict:
 
     if not hmac.compare_digest(calculated_hash, received_hash):
         raise HTTPException(status_code=401, detail="Invalid Telegram initData signature")
+
+    try:
+        auth_date = int(parsed["auth_date"])
+    except (KeyError, TypeError, ValueError):
+        raise HTTPException(status_code=401, detail="Invalid auth_date in initData")
+
+    now = int(time.time())
+    if auth_date > now + 30 or now - auth_date > 86400:
+        raise HTTPException(status_code=401, detail="Telegram initData has expired")
 
     user_raw = parsed.get("user")
     if not user_raw:
