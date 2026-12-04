@@ -5,8 +5,13 @@ from app.config import settings
 def verify_telegram_init_data(init_data: str) -> dict:
     if not settings.BOT_TOKEN: raise HTTPException(status_code=503, detail="Telegram authentication is not configured")
     if not init_data: raise HTTPException(status_code=401, detail="Missing Telegram initData")
-    try: parsed = dict(parse_qsl(init_data, strict_parsing=True, keep_blank_values=True))
-    except ValueError: raise HTTPException(status_code=401, detail="Malformed Telegram initData")
+    try:
+        pairs = parse_qsl(init_data, strict_parsing=True, keep_blank_values=True)
+        parsed = dict(pairs)
+        if len(parsed) != len(pairs):
+            raise ValueError("duplicate initData field")
+    except ValueError:
+        raise HTTPException(status_code=401, detail="Malformed Telegram initData")
     received_hash = parsed.pop("hash", None)
     if not received_hash: raise HTTPException(status_code=401, detail="Missing hash in initData")
     check = "\n".join(f"{k}={v}" for k,v in sorted(parsed.items()))
