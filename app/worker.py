@@ -130,6 +130,8 @@ async def process_blockchain_events() -> None:
 
 
 async def process_wallet_payout_jobs() -> None:
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        return
     jobs = await db.list_wallet_payout_jobs(limit=20)
     for deal in jobs:
         deal_code = deal["deal_code"]
