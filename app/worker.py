@@ -6,6 +6,7 @@ from app.config import settings
 from app.database import db
 from app.ton_service import ton_service, addresses_equal, normalize_ton_address, NANO
 from app.bot import notify_deal_users
+from app.wallet_service import wallet_service
 
 logger = logging.getLogger("snapdeal.worker")
 
@@ -63,7 +64,22 @@ async def process_blockchain_events() -> None:
                 if not addresses_equal(recipient, escrow_addr):
                     continue
 
-                comment = str(ton_transfer.get("comment") or "")
+                comment = str(ton_transfer.get("comment") or "").strip()
+                deposit_match = re.search(r"\\bSDW-[A-F0-9]{16}\\b", comment, re.IGNORECASE)
+                if deposit_match:
+                    amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
+                    amount_ton = amount_nano / NANO
+                    sender = (ton_transfer.get("sender") or {}).get("address")
+                    try:
+                        credited = await wallet_service.credit_deposit(
+                            unique_tx_id, deposit_match.group(0), sender or "", amount_ton
+                        )
+                        if credited:
+                            logger.info("Wallet deposit credited: user=%s amount=%s TON", credited["user_id"], credited["credited_ton"])
+                    except Exception:
+                        logger.exception("Wallet deposit processing failed for tx %s", unique_tx_id)
+                    continue
+
                 match = DEAL_CODE_RE.search(comment)
                 if not match:
                     continue
