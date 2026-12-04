@@ -4,7 +4,6 @@ import pathlib
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from fastapi import FastAPI, Depends, HTTPException, Query
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -30,35 +29,23 @@ FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 async def lifespan(app: FastAPI):
     await db.connect()
     ton_service.init_wallet()
-
     stop_event = asyncio.Event()
-    watcher_task = asyncio.create_task(watcher_loop(stop_event))
-
-    polling_task = None
-    if bot:
-        await bot.delete_webhook(drop_pending_updates=True)
-        polling_task = asyncio.create_task(dp.start_polling(bot))
-
+    tasks = [asyncio.create_task(watcher_loop(stop_event), name="ton-watcher")]
+    if bot and settings.ENABLE_TELEGRAM_POLLING:
+        await bot.delete_webhook(drop_pending_updates=False)
+        tasks.append(asyncio.create_task(dp.start_polling(bot), name="telegram-polling"))
     logger.info("SnapDeal service started")
-    yield
-
-    stop_event.set()
-    watcher_task.cancel()
-    if polling_task:
-        polling_task.cancel()
-    await db.close()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        for task in tasks: task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if bot: await bot.session.close()
+        await db.close()
 
 
 app = FastAPI(title="SnapDeal TON NFT Escrow", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 class WalletBindRequest(BaseModel):
     wallet_address: str = Field(..., min_length=10, max_length=128)
@@ -97,7 +84,9 @@ def serialize_deal(deal: dict) -> dict:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "network": settings.TON_NETWORK, "escrow_wallet": ton_service.escrow_address}
+    return {"status": "ok", "service": "snapdeal", "network": settings.TON_NETWORK,
+            "escrow_configured": bool(ton_service.escrow_address),
+            "ai_relay_configured": bool(settings.AI_RELAY_URL and settings.AI_RELAY_SECRET)}
 
 
 @app.get("/tonconnect-manifest.json")
@@ -198,6 +187,9 @@ async def api_get_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_us
     deal = await db.get_deal(deal_code)
     if not deal:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
+    user_id = int(tg_user["id"])
+    if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
+        raise HTTPException(status_code=403, detail="Вы не являетесь участником сделки")
     messages = await db.get_deal_messages(deal_code)
     return {
         "deal": serialize_deal(deal),
@@ -253,18 +245,19 @@ async def api_cancel_deal(deal_code: str, tg_user: dict = Depends(get_current_tg
 async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     user_id = int(tg_user["id"])
     deal = await db.get_deal(deal_code)
-    if not deal:
-        raise HTTPException(status_code=404, detail="Сделка не найдена")
-    if deal.get("seller_id") != user_id:
-        raise HTTPException(status_code=403, detail="Вернуть NFT может только продавец")
-    if deal["status"] not in ("nft_deposited", "awaiting_nft_return"):
-        raise HTTPException(status_code=400, detail="Возврат NFT невозможен на данном этапе")
-
+    claimed = await db.claim_refund(deal_code, user_id)
+    if not claimed:
+        raise HTTPException(status_code=409, detail="Возврат уже выполняется или недоступен")
+    deal = claimed
     owned = await ton_service.is_nft_owned_by_escrow(deal["nft_address"])
     if not owned:
+        await db.release_refund_claim(deal_code)
         raise HTTPException(status_code=400, detail="NFT не найден на кошельке гаранта")
-
-    tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
+    try:
+        tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
+    except Exception:
+        logger.exception("Refund transfer outcome uncertain for %s; keeping refund lock", deal_code)
+        raise HTTPException(status_code=503, detail="Результат возврата требует ручной проверки; повторная отправка заблокирована")
     updated = await db.mark_nft_returned(deal_code, tx_hash)
     if updated:
         await notify_deal_users(
@@ -285,6 +278,8 @@ async def api_deal_ai_chat(
     deal = await db.get_deal(deal_code)
     if not deal:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
+        raise HTTPException(status_code=403, detail="Вы не являетесь участником сделки")
 
     role = "participant"
     if user_id == deal.get("seller_id"):
