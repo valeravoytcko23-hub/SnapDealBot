@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     WALLET_MIN_DEPOSIT_TON: Decimal = Decimal("10")
     WALLET_MIN_WITHDRAW_TON: Decimal = Decimal("1")
     WALLET_REFERRAL_REWARD_PERCENT: Decimal = Decimal("10")
+    VIP_SILVER_DISCOUNT_PERCENT: Decimal = Decimal("5")
+    VIP_GOLD_DISCOUNT_PERCENT: Decimal = Decimal("10")
+    VIP_PLATINUM_DISCOUNT_PERCENT: Decimal = Decimal("15")
     ADMIN_TG_IDS: str = ""
 
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
