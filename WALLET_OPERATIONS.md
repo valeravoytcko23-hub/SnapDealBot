@@ -1,0 +1,40 @@
+# SnapDeal Wallet Operations
+
+## Current rollout mode
+
+The wallet schema, user APIs, referral rewards, VIP tiers, disputes and admin review screens are deployed through the normal Render auto-deploy pipeline. Keep `TON_NETWORK=testnet` during acceptance testing.
+
+Mainnet wallet deposits are blocked unless `WALLET_CUSTODY_ENABLED=true`. Automatic mainnet deal payouts are blocked unless `PAYOUT_AUTOMATION_ENABLED=true`. Do not enable either switch until the custody, monitoring, recovery and operational controls have been independently tested.
+
+## Render environment variables
+
+Set these in the SnapDealBot Render service:
+
+- `ADMIN_TG_IDS`: comma-separated numeric Telegram user IDs allowed to access admin endpoints and panel.
+- `WALLET_DEPOSIT_FEE_PERCENT`: wallet top-up service fee percentage (default `0.5`).
+- `WALLET_MIN_DEPOSIT_TON`: UI minimum top-up amount in TON (default `10`). Smaller confirmed transfers are still credited to avoid stranding funds.
+- `WALLET_MIN_WITHDRAW_TON`: minimum withdrawal request (default `1`).
+- `WALLET_REFERRAL_REWARD_PERCENT`: referral reward percentage of the platform deal fee (default `10`).
+- `WALLET_CUSTODY_ENABLED`: keep `false` until mainnet custody is approved.
+- `PAYOUT_AUTOMATION_ENABLED`: keep `false` on mainnet until payout recovery is implemented and tested.
+
+Existing required variables remain `DATABASE_URL`, `BOT_TOKEN`, `TONAPI_KEY`, and `ESCROW_MNEMONIC`. Never place mnemonic words in GitHub or client-side code.
+
+## Deposit flow
+
+A user creates a one-time memo in the Mini App, then sends TON to the escrow wallet with that exact memo. The watcher credits the matching unexpired intent once, records gross amount, service fee and net credit, and writes an immutable ledger entry. A memo is single-use. The current watcher polls the latest TonAPI event window; production mainnet operation still needs durable cursor-based reconciliation and a manual unmatched-deposit recovery queue.
+
+## Withdrawal flow
+
+A user request moves funds from available to locked balance in one database transaction. An admin either rejects it (releasing the hold) or sends the TON transfer outside the app and records the resulting transaction hash in the admin panel. The app does not sign withdrawal transactions automatically. Verify destination, amount and on-chain transaction independently before marking paid.
+
+## Disputes
+
+Opening a dispute changes the deal to `disputed`, preventing the normal payment transition. Admin resolution records the decision only; asset transfers are a separate manual operation. Never resolve a dispute by text alone without reconciling the NFT and TON held in escrow.
+
+## Known rollout limitations
+
+- The internal wallet is currently a top-up/withdrawal balance and referral reward ledger; existing deal payments still use the established TON Connect escrow flow.
+- Mainnet payout automation remains disabled by default because NFT and TON transfers are sequential and require a durable per-step recovery/reconciliation state machine.
+- TonAPI watcher pagination/cursor persistence and unmatched deposit review are required before relying on the wallet for unrestricted mainnet custody.
+- VIP tiers are calculated from completed deal count or cumulative deal volume; tier discounts are applied to new deal fees (Silver 5%, Gold 10%, Platinum 15% by default).
