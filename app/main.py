@@ -151,10 +151,21 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
         username=tg_user.get("username"),
         first_name=tg_user.get("first_name"),
     )
+    wallet_summary = await wallet_service.summary(int(tg_user["id"]))
+    user["vip_tier"] = wallet_summary["vip_tier"]
+    vip_discount = {
+        "silver": settings.VIP_SILVER_DISCOUNT_PERCENT,
+        "gold": settings.VIP_GOLD_DISCOUNT_PERCENT,
+        "platinum": settings.VIP_PLATINUM_DISCOUNT_PERCENT,
+    }.get(wallet_summary["vip_tier"], Decimal("0"))
     return {
         "user": user,
         "config": {
             "network": settings.TON_NETWORK,
+            "vip_tier": wallet_summary["vip_tier"],
+            "vip_discount_percent": str(vip_discount),
+            "wallet_min_deposit_ton": str(settings.WALLET_MIN_DEPOSIT_TON),
+            "wallet_min_withdraw_ton": str(settings.WALLET_MIN_WITHDRAW_TON),
             "escrow_wallet": ton_service.escrow_address,
             "commission_percent": str(settings.COMMISSION_PERCENT),
             "min_commission_ton": str(settings.MIN_COMMISSION_TON),
