@@ -128,11 +128,51 @@ async def process_blockchain_events() -> None:
                         logger.exception("Payout failed for deal %s: %s", deal_code, payout_exc)
 
 
+
+async def process_wallet_payout_jobs() -> None:
+    jobs = await db.list_wallet_payout_jobs(limit=20)
+    for deal in jobs:
+        deal_code = deal["deal_code"]
+        if deal.get("payout_state") == "pending":
+            claimed = await db.claim_wallet_nft_payout(deal_code)
+            if not claimed:
+                continue
+            try:
+                if not await ton_service.is_nft_owned_by_escrow(deal["nft_address"]):
+                    raise RuntimeError("NFT is no longer owned by escrow wallet")
+                nft_tx = await ton_service.transfer_nft(deal["nft_address"], deal["buyer_wallet"])
+                await asyncio.sleep(4)
+                nft_info = await ton_service.get_nft_info(deal["nft_address"])
+                if not addresses_equal(nft_info.get("owner_address"), deal["buyer_wallet"]):
+                    raise RuntimeError("NFT transfer submitted but recipient ownership is not yet confirmed")
+                await db.mark_wallet_nft_sent(deal_code, nft_tx)
+            except Exception as exc:
+                logger.exception("Internal wallet NFT payout needs manual review for %s", deal_code)
+                await db.mark_wallet_payout_manual_review(deal_code, str(exc))
+                await notify_deal_users(
+                    deal,
+                    f"⚠️ Выплата NFT по сделке {deal_code} требует ручной проверки гарантом. Средства покупателя остаются в резерве."
+                )
+                continue
+
+        elif deal.get("payout_state") == "nft_sent":
+            try:
+                completed = await db.settle_wallet_deal(deal_code)
+                if completed:
+                    await notify_deal_users(
+                        completed,
+                        f"🎉 Сделка {deal_code} завершена! NFT передан покупателю, TON продавца зачислен на внутренний баланс."
+                    )
+            except Exception:
+                logger.exception("Internal wallet settlement needs reconciliation for %s", deal_code)
+
+
 async def watcher_loop(stop_event: asyncio.Event) -> None:
     logger.info("Blockchain watcher started")
     while not stop_event.is_set():
         try:
             await process_blockchain_events()
+            await process_wallet_payout_jobs()
             expired_deals = await db.cancel_or_expire_deals()
             for d in expired_deals:
                 if d["status"] == "cancelled":
