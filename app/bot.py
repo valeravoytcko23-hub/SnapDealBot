@@ -4,6 +4,7 @@ from aiogram.filters import CommandStart, CommandObject
 from aiogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from app.config import settings
 from app.database import db
+from app.wallet_service import wallet_service
 
 logger = logging.getLogger("snapdeal.bot")
 
@@ -36,6 +37,14 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             first_name=message.from_user.first_name,
         )
 
+    if command.args and command.args.startswith("ref_"):
+        ref_value = command.args.replace("ref_", "", 1).strip()
+        if ref_value.isdigit():
+            try:
+                await wallet_service.attach_referral(message.from_user.id, int(ref_value))
+            except Exception as exc:
+                logger.warning("Referral registration failed: %s", exc)
+
     deal_code = None
     if command.args and command.args.startswith("deal_"):
         deal_code = command.args.replace("deal_", "", 1).strip().upper()
@@ -52,7 +61,8 @@ async def cmd_start(message: Message, command: CommandObject) -> None:
             "• Продавец отправляет NFT в сейф бота\n"
             "• Покупатель оплачивает в TON через TON Connect\n"
             "• Бот проверяет актив и автоматически рассылает NFT и деньги обоим\n"
-            "• Встроенный ИИ проверяет коллекции на фейки и помогает в сделке\n\n"
+            "• Встроенный ИИ проверяет коллекции на фейки и помогает в сделке\n"
+            "• Внутренний TON-баланс, история и реферальные бонусы\n\n"
             "Нажмите кнопку ниже, чтобы открыть Mini App:"
         )
 
