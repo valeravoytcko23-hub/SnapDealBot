@@ -504,6 +504,25 @@ async function loadAdminPanel() {
       row.append(info,paid,reject); wEl.appendChild(row);
     });
     if (!withdrawals.withdrawals.length) wEl.textContent = "Активных заявок нет.";
+    const payouts = await api("/api/admin/payouts");
+    const pEl = document.getElementById("admin-payouts"); pEl.innerHTML = "";
+    payouts.payouts.forEach((p) => {
+      const row = document.createElement("div"); row.className = "wallet-history-row";
+      const info = document.createElement("span");
+      info.textContent = `${p.deal_code} · ${p.payout_state} · NFT recipient ${p.buyer_wallet} · ${p.payout_error || "нужна сверка"}`;
+      const confirm = document.createElement("button"); confirm.className = "btn btn-gold"; confirm.textContent = "Подтвердить передачу NFT";
+      confirm.onclick = async () => {
+        const tx_hash = window.prompt("После проверки TON Explorer вставьте hash NFT-перевода на указанный кошелёк:");
+        if (!tx_hash) return;
+        try {
+          await api(`/api/admin/payouts/${p.deal_code}/confirm-nft-sent`,{method:"POST",body:JSON.stringify({tx_hash})});
+          showToast("Сверка записана; завершаем внутренний расчёт");
+          loadWallet();
+        } catch(e) { showToast(e.message); }
+      };
+      row.append(info,confirm); pEl.appendChild(row);
+    });
+    if (!payouts.payouts.length) pEl.textContent = "Незавершённых выплат нет.";
     const disputes = await api("/api/admin/disputes");
     const dEl = document.getElementById("admin-disputes"); dEl.innerHTML = "";
     disputes.disputes.forEach((d) => {
