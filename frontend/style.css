@@ -100,3 +100,25 @@ code{font-family:ui-monospace,SFMono-Regular,monospace;color:var(--cyan);font-si
 .tab-btn.active{color:#d9fbfc;background:linear-gradient(145deg,rgba(124,231,239,.19),rgba(124,231,239,.075));box-shadow:inset 0 0 0 1px rgba(124,231,239,.17),0 5px 16px rgba(0,0,0,.15)}
 .tab-btn.active:before{display:none}.tab-btn:active{transform:scale(.97)}body{padding-bottom:118px}
 @media(max-width:370px){.tabbar{width:calc(100% - 20px);bottom:max(8px,env(safe-area-inset-bottom))}.tab-btn{font-size:10px;min-height:52px}}
+
+
+/* Wallet, referrals and admin surfaces */
+.tabbar{grid-template-columns:repeat(4,minmax(0,1fr))}
+.wallet-balance{display:flex;flex-direction:column;gap:4px;padding:12px 0 16px}
+.wallet-balance strong{font:800 31px Manrope,sans-serif;letter-spacing:-1px;color:var(--cyan)}
+.wallet-balance span,.wallet-mini-grid span{font-size:10px;color:var(--muted)}
+.wallet-mini-grid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0 14px}
+.wallet-mini-grid>div{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid var(--line);border-radius:13px;background:rgba(255,255,255,.025)}
+.wallet-mini-grid strong{font:800 14px Manrope,sans-serif;color:var(--text);overflow-wrap:anywhere}
+.wallet-hint{font-size:11px;line-height:1.6;color:var(--muted);margin:0 0 12px}
+.wallet-instructions{margin-top:12px;padding:12px;border-radius:12px;background:rgba(124,231,239,.06);border:1px solid rgba(124,231,239,.2);font-size:11px;line-height:1.65;color:#d9e8ef;overflow-wrap:anywhere;user-select:text}
+.wallet-history{display:flex;flex-direction:column;gap:8px;font-size:11px;color:var(--muted)}
+.wallet-history-row{display:flex;flex-direction:column;gap:6px;padding:11px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.025);overflow-wrap:anywhere}
+.wallet-history-row strong{color:var(--text);font-size:11px}
+.wallet-history-row span{color:var(--cyan)}
+.wallet-history-row small{color:var(--muted-2)}
+.wallet-history-row .btn{min-height:36px;font-size:10px}
+#admin-panel h3{font:750 13px Manrope,sans-serif;margin:17px 0 9px;color:var(--gold)}
+#admin-panel .wallet-history-row{margin-bottom:7px}
+#view-wallet .card{overflow:hidden}
+@media(max-width:390px){.tabbar{gap:3px;padding-left:7px;padding-right:7px}.tab-btn{font-size:9px;letter-spacing:-.2px}.wallet-balance strong{font-size:27px}}
