@@ -122,3 +122,29 @@ code{font-family:ui-monospace,SFMono-Regular,monospace;color:var(--cyan);font-si
 #admin-panel .wallet-history-row{margin-bottom:7px}
 #view-wallet .card{overflow:hidden}
 @media(max-width:390px){.tabbar{gap:3px;padding-left:7px;padding-right:7px}.tab-btn{font-size:9px;letter-spacing:-.2px}.wallet-balance strong{font-size:27px}}
+
+
+/* NFT address and explorer shortcuts */
+.nft-link-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 8px 0 12px;
+}
+.nft-address-label {
+  width: 100%;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.nft-link-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 11px;
+  text-decoration: none;
+}
