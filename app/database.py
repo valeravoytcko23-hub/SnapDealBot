@@ -528,6 +528,7 @@ class Database:
                             )
                             if inserted:
                                 await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,updated_at=NOW() WHERE user_id=$1", referrer_id, reward)
+                                await conn.execute("UPDATE wallet_platform_account SET balance_ton=balance_ton-$1 WHERE id=1", reward)
                                 await conn.execute(
                                     """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id)
                                        VALUES($1,'referral_reward',$2,$3,'deal',$4)""",
