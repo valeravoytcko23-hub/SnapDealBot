@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     VIP_GOLD_DISCOUNT_PERCENT: Decimal = Decimal("10")
     VIP_PLATINUM_DISCOUNT_PERCENT: Decimal = Decimal("15")
     ADMIN_TG_IDS: str = ""
+    WALLET_CUSTODY_ENABLED: bool = False
+    PAYOUT_AUTOMATION_ENABLED: bool = False
 
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
     MIN_COMMISSION_TON: Decimal = Decimal("0.2")
