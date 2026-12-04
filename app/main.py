@@ -358,6 +358,8 @@ async def api_wallet_history(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.post("/api/wallet/deposit-intent")
 async def api_wallet_deposit_intent(tg_user: dict = Depends(get_current_tg_user)):
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        raise HTTPException(status_code=503, detail="Приём реальных средств отключён до завершения проверки custody-настроек")
     intent = await wallet_service.create_deposit_intent(int(tg_user["id"]))
     intent["address"] = ton_service.escrow_address
     if not intent["address"]:
@@ -367,6 +369,8 @@ async def api_wallet_deposit_intent(tg_user: dict = Depends(get_current_tg_user)
 
 @app.post("/api/wallet/withdraw")
 async def api_wallet_withdraw(payload: WalletWithdrawRequest, tg_user: dict = Depends(get_current_tg_user)):
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        raise HTTPException(status_code=503, detail="Вывод реальных средств отключён до завершения проверки custody-настроек")
     try:
         destination = normalize_ton_address(payload.destination_wallet)
         withdrawal = await wallet_service.request_withdrawal(int(tg_user["id"]), payload.amount_ton, destination)
