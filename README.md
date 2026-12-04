@@ -13,7 +13,7 @@ SnapDeal calls `POST /v1/ask` on your deployed relay using `X-Relay-Secret`. Set
 ## Deploy
 1. Create a Neon PostgreSQL database and set `DATABASE_URL`.
 2. Deploy as a Render Blueprint.
-3. Set Telegram, TON and relay secrets in Render.
+3. Set Telegram, TON and relay secrets in Render. `FEE_WALLET` is required for new deals.
 4. Keep `TON_NETWORK=testnet`, `ENABLE_MAINNET_TRADING=false` and `ENABLE_AUTOMATIC_PAYOUTS=false` until deposit, payment, refund and payout recovery are tested.
 5. On-chain transfers are separate transactions, not atomic. Do not enable `ENABLE_MAINNET_TRADING` or automatic Mainnet payouts until reconciliation and operational recovery exist and have been tested.
 
