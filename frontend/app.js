@@ -89,6 +89,49 @@ function stringToBase64Comment(text) {
   return btoa(binary);
 }
 
+function nftExplorerLinks(address) {
+  const clean = String(address || "").trim();
+  if (!clean) return [];
+  const encoded = encodeURIComponent(clean);
+  return [
+    { label: "↗ Tonviewer", url: `https://tonviewer.com/nft/${encoded}` },
+    { label: "↗ Getgems", url: `https://getgems.io/nft/${encoded}` },
+  ];
+}
+
+function renderNFTLinks(containerId, address) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  container.replaceChildren();
+  if (!address) return;
+  const label = document.createElement("span");
+  label.className = "nft-address-label";
+  label.textContent = `NFT: ${address.slice(0, 9)}…${address.slice(-7)}`;
+  container.appendChild(label);
+  for (const item of nftExplorerLinks(address)) {
+    const link = document.createElement("a");
+    link.className = "btn btn-ghost nft-link-btn";
+    link.href = item.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = item.label;
+    container.appendChild(link);
+  }
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "btn btn-ghost nft-link-btn";
+  copy.textContent = "📋 Адрес NFT";
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(address);
+      showToast("Адрес NFT скопирован");
+    } catch (_) {
+      showToast("Не удалось скопировать — откройте ссылку обозревателя");
+    }
+  });
+  container.appendChild(copy);
+}
+
 function recalcPrice() {
   const raw = parseFloat(document.getElementById("price-input").value || "0");
   if (!raw || raw <= 0) {
@@ -137,6 +180,17 @@ document.querySelectorAll(".role-btn").forEach((btn) => {
 
 document.getElementById("price-input").addEventListener("input", recalcPrice);
 
+document.getElementById("btn-paste-nft").addEventListener("click", async () => {
+  try {
+    const value = await navigator.clipboard.readText();
+    if (!value) return showToast("Буфер обмена пуст");
+    document.getElementById("nft-input").value = value.trim();
+    showToast("Ссылка или адрес NFT вставлены");
+  } catch (_) {
+    showToast("Разрешите доступ к буферу обмена или вставьте вручную");
+  }
+});
+
 document.getElementById("btn-check-nft").addEventListener("click", async () => {
   const addr = document.getElementById("nft-input").value.trim();
   const price = document.getElementById("price-input").value || "1";
@@ -148,6 +202,7 @@ document.getElementById("btn-check-nft").addEventListener("click", async () => {
     document.getElementById("preview-img").src = data.nft.image || "/static/icon.svg";
     document.getElementById("preview-name").textContent = data.nft.nft_name;
     document.getElementById("preview-col").textContent = data.nft.collection_name;
+    renderNFTLinks("nft-preview-links", data.nft.nft_address);
     const badge = document.getElementById("preview-badge");
     if (data.nft.verified) {
       badge.className = "badge badge-gold";
@@ -231,6 +286,7 @@ async function openDealRoom(dealCode) {
     document.getElementById("deal-img").src = deal.nft_image || "/static/icon.svg";
     document.getElementById("deal-nft-name").textContent = deal.nft_name;
     document.getElementById("deal-col-name").textContent = deal.nft_collection_name || "TON NFT";
+    renderNFTLinks("deal-nft-links", deal.nft_address);
 
     const aiBadge = document.getElementById("deal-ai-badge");
     aiBadge.innerHTML = deal.nft_verified
