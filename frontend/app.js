@@ -477,7 +477,7 @@ async function loadAdminPanel() {
     const o = data.overview;
     const overview = document.getElementById("admin-overview");
     overview.innerHTML = "";
-    [["Пользователи",o.users],["Открытые споры",o.open_disputes],["Заявки на вывод",o.pending_withdrawals],["Платежи на сверке",o.pending_wallet_payouts],["Баланс пользователей",Number(o.user_available_ton).toFixed(3)+" TON"]].forEach(([k,v]) => {
+    [["Пользователи",o.users],["Открытые споры",o.open_disputes],["Заявки на вывод",o.pending_withdrawals],["Платежи на сверке",o.pending_wallet_payouts],["Баланс пользователей",Number(o.user_available_ton).toFixed(3)+" TON"],["Резерв платформы",Number(o.platform_reserve_ton).toFixed(3)+" TON"]].forEach(([k,v]) => {
       const item = document.createElement("div");
       const label = document.createElement("span"); label.textContent = k;
       const value = document.createElement("strong"); value.textContent = v;
