@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     AI_RELAY_SECRET: str = ""
     AI_RELAY_MODEL: str = ""
     AI_RELAY_TIMEOUT_SECONDS: float = 35.0
+    ENABLE_MAINNET_TRADING: bool = False
     ENABLE_AUTOMATIC_PAYOUTS: bool = False
     ENABLE_TELEGRAM_POLLING: bool = True
     @property
