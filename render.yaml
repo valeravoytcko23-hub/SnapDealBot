@@ -5,13 +5,14 @@ services:
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
-        value: 3.11.9
+        value: "3.11.9"
       - key: BOT_TOKEN
         sync: false
       - key: BOT_USERNAME
-        sync: false
+        value: "SnapDealBot"
       - key: WEBAPP_URL
         sync: false
       - key: DATABASE_URL
@@ -19,22 +20,22 @@ services:
       - key: TONAPI_KEY
         sync: false
       - key: TON_NETWORK
-        value: mainnet
+        value: "testnet"
       - key: ESCROW_MNEMONIC
         sync: false
       - key: FEE_WALLET
         sync: false
-      - key: AI_API_KEY
+      - key: AI_RELAY_URL
         sync: false
-      - key: AI_BASE_URL
-        value: https://api.proxyapi.ru/openai/v1
-      - key: AI_MODEL
-        value: gpt-4o-mini
-      - key: COMMISSION_PERCENT
-        value: "5.0"
-      - key: MIN_COMMISSION_TON
-        value: "0.2"
-      - key: GAS_RESERVE_TON
-        value: "0.15"
-      - key: STEP_TIMEOUT_MINUTES
-        value: "20"
+      - key: AI_RELAY_SECRET
+        sync: false
+      - key: AI_RELAY_MODEL
+        value: ""
+      - key: AI_RELAY_TIMEOUT_SECONDS
+        value: "35"
+      - key: ENABLE_MAINNET_TRADING
+        value: "false"
+      - key: ENABLE_AUTOMATIC_PAYOUTS
+        value: "false"
+      - key: ENABLE_TELEGRAM_POLLING
+        value: "true"
