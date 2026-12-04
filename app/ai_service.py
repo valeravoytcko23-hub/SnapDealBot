@@ -7,9 +7,11 @@ class AIService:
     async def _ask(self, system_prompt, prompt, json_mode=False, temperature=0.2):
         if not settings.AI_RELAY_URL or not settings.AI_RELAY_SECRET:
             raise RuntimeError("AI Relay is not configured")
-        url = settings.AI_RELAY_URL.rstrip("/") + "/v1/ask"
+        base_url = settings.AI_RELAY_URL.rstrip("/")
+        if base_url.endswith("/v1"): base_url = base_url[:-3]
+        url = base_url + "/v1/ask"
         headers = {"X-Relay-Secret": settings.AI_RELAY_SECRET, "Content-Type": "application/json"}
-        payload = {"system_prompt": system_prompt, "prompt": prompt, "temperature": temperature, "max_tokens": 900, "json_mode": json_mode}
+        payload = {"system_prompt": system_prompt, "prompt": prompt, "temperature": temperature, "max_tokens": 900, "json_mode": json_mode, "model": settings.AI_RELAY_MODEL or None}
         timeout = httpx.Timeout(settings.AI_RELAY_TIMEOUT_SECONDS, connect=5.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(url, headers=headers, json=payload)
