@@ -132,7 +132,8 @@ class AIService:
         for msg in history[-10:]:
             role = "assistant" if msg["sender_role"] == "ai" else "user"
             messages.append({"role": role, "content": f"[{msg['sender_role']}]: {msg['message']}"})
-        messages.append({"role": "user", "content": user_question})
+        if not messages or not messages[-1]["content"].endswith(user_question):
+            messages.append({"role": "user", "content": user_question})
         try:
             return await self._chat_text(system_prompt, messages)
         except Exception as exc:
