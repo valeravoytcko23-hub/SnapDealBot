@@ -318,6 +318,19 @@ async function openDealRoom(dealCode) {
         showToast("Транзакция отправлена! Ожидаем подтверждение сети...");
       };
       actionsEl.appendChild(payBtn);
+
+      const walletPayBtn = document.createElement("button");
+      walletPayBtn.className = "btn btn-ghost";
+      walletPayBtn.textContent = "💎 Оплатить из внутреннего баланса";
+      walletPayBtn.onclick = async () => {
+        if (!window.confirm(`Зарезервировать ${deal.total_buyer_ton} TON из доступного баланса?`)) return;
+        try {
+          await api(`/api/deals/${deal.deal_code}/pay-from-wallet`, { method: "POST" });
+          showToast("Средства зарезервированы. Передаём NFT...");
+          openDealRoom(deal.deal_code);
+        } catch (e) { showToast(e.message); }
+      };
+      actionsEl.appendChild(walletPayBtn);
     }
 
     if (["nft_deposited", "awaiting_nft_return"].includes(deal.status) && isSeller) {
