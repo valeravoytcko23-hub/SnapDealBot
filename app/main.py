@@ -16,6 +16,8 @@ from app.ton_service import ton_service
 from app.ai_service import ai_service
 from app.bot import bot, dp, notify_deal_users
 from app.worker import watcher_loop
+from app.wallet_service import wallet_service
+from app.ton_service import normalize_ton_address
 
 logging.basicConfig(
     level=logging.INFO,
@@ -29,6 +31,7 @@ FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.connect()
+    wallet_service.bind(db.pool)
     ton_service.init_wallet()
 
     stop_event = asyncio.Event()
@@ -78,6 +81,35 @@ class JoinDealRequest(BaseModel):
 
 class AIChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1000)
+
+
+class WalletWithdrawRequest(BaseModel):
+    amount_ton: Decimal = Field(..., gt=Decimal("0"))
+    destination_wallet: str = Field(..., min_length=10, max_length=128)
+
+
+class DisputeRequest(BaseModel):
+    reason: str = Field(..., min_length=10, max_length=2000)
+
+
+class AdminNoteRequest(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+
+class AdminPaidRequest(BaseModel):
+    tx_hash: str = Field(..., min_length=8, max_length=256)
+
+
+class AdminDisputeResolution(BaseModel):
+    resolution: str = Field(..., min_length=10, max_length=2000)
+
+
+def require_admin(tg_user: dict) -> int:
+    allowed = {int(x.strip()) for x in settings.ADMIN_TG_IDS.split(",") if x.strip().isdigit()}
+    user_id = int(tg_user["id"])
+    if user_id not in allowed:
+        raise HTTPException(status_code=403, detail="Доступ только для администратора")
+    return user_id
 
 
 def serialize_deal(deal: dict) -> dict:
@@ -300,6 +332,100 @@ async def api_deal_ai_chat(
     reply = await ai_service.deal_assistant_reply(deal, history, payload.message)
     await db.add_deal_message(deal_code, None, "ai", reply)
     return {"reply": reply}
+
+
+
+@app.get("/api/wallet")
+async def api_wallet_summary(tg_user: dict = Depends(get_current_tg_user)):
+    return {"wallet": await wallet_service.summary(int(tg_user["id"]))}
+
+
+@app.get("/api/wallet/history")
+async def api_wallet_history(tg_user: dict = Depends(get_current_tg_user)):
+    return {"transactions": await wallet_service.history(int(tg_user["id"]))}
+
+
+@app.post("/api/wallet/deposit-intent")
+async def api_wallet_deposit_intent(tg_user: dict = Depends(get_current_tg_user)):
+    intent = await wallet_service.create_deposit_intent(int(tg_user["id"]))
+    intent["address"] = ton_service.escrow_address
+    if not intent["address"]:
+        raise HTTPException(status_code=503, detail="Адрес приёма TON пока не настроен")
+    return {"intent": intent}
+
+
+@app.post("/api/wallet/withdraw")
+async def api_wallet_withdraw(payload: WalletWithdrawRequest, tg_user: dict = Depends(get_current_tg_user)):
+    try:
+        destination = normalize_ton_address(payload.destination_wallet)
+        withdrawal = await wallet_service.request_withdrawal(int(tg_user["id"]), payload.amount_ton, destination)
+        return {"withdrawal": withdrawal}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/referrals")
+async def api_referrals(tg_user: dict = Depends(get_current_tg_user)):
+    return {"referrals": await wallet_service.referral_summary(int(tg_user["id"]))}
+
+
+@app.post("/api/deals/{deal_code}/dispute")
+async def api_open_dispute(deal_code: str, payload: DisputeRequest, tg_user: dict = Depends(get_current_tg_user)):
+    try:
+        dispute = await wallet_service.open_dispute(deal_code, int(tg_user["id"]), payload.reason)
+        return {"dispute": dispute}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/admin/overview")
+async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"overview": await wallet_service.admin_overview()}
+
+
+@app.get("/api/admin/withdrawals")
+async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"withdrawals": await wallet_service.admin_withdrawals()}
+
+
+@app.get("/api/admin/disputes")
+async def api_admin_disputes(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"disputes": await wallet_service.admin_disputes()}
+
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/reject")
+async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user)
+    try:
+        await wallet_service.reject_withdrawal(withdrawal_id, admin_id, payload.note)
+        return {"status": "rejected"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
+async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user)
+    try:
+        await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
+        return {"status": "paid"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/admin/disputes/{dispute_id}/resolve")
+async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolution, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user)
+    try:
+        await wallet_service.resolve_dispute(dispute_id, admin_id, payload.resolution)
+        return {"status": "resolved", "note": "Статус спора закрыт; перемещение активов выполняется отдельно вручную"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
