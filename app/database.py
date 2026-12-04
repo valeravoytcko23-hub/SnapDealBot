@@ -312,7 +312,7 @@ class Database:
                 if not addresses_equal(sender_address, deal.get("buyer_wallet")):
                     return None
                 required = Decimal(str(deal["total_buyer_ton"]))
-                if received_ton < required:
+                if abs(received_ton - required) > Decimal("0.00005"):
                     return None
 
                 await self.record_tx(conn, tx_hash, deal["deal_code"], "ton_in", received_ton, "Buyer payment")
