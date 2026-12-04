@@ -373,6 +373,23 @@ class Database:
                             "UPDATE users SET deals_completed = deals_completed + 1 WHERE id = $1",
                             uid,
                         )
+                        referrer_id = await conn.fetchval("SELECT referred_by FROM users WHERE id=$1", uid)
+                        if referrer_id and referrer_id != uid:
+                            reward = (Decimal(str(deal["fee_ton"])) * settings.WALLET_REFERRAL_REWARD_PERCENT / Decimal("100")).quantize(Decimal("0.000000001"))
+                            if reward > 0:
+                                await conn.execute("INSERT INTO wallet_accounts(user_id) VALUES($1) ON CONFLICT DO NOTHING", referrer_id)
+                                inserted = await conn.fetchval(
+                                    """INSERT INTO referral_rewards(referrer_id,referred_id,deal_code,amount_ton)
+                                       VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id""",
+                                    referrer_id, uid, deal_code, reward
+                                )
+                                if inserted:
+                                    await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,updated_at=NOW() WHERE user_id=$1", referrer_id, reward)
+                                    await conn.execute(
+                                        """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id)
+                                           VALUES($1,'referral_reward',$2,$3,'deal',$4)""",
+                                        referrer_id, reward, f"referral-reward:{uid}:{deal_code}", deal_code
+                                    )
                 return deal
 
     async def cancel_or_expire_deals(self) -> list[dict]:
