@@ -100,7 +100,9 @@ function recalcPrice() {
   const pct = parseFloat(state.config?.commission_percent || "5");
   const minFee = parseFloat(state.config?.min_commission_ton || "0.2");
   const gas = parseFloat(state.config?.gas_reserve_ton || "0.15");
-  const fee = Math.max(Math.ceil(raw * pct * 100) / 10000, minFee);
+  const baseFee = Math.max(Math.ceil(raw * pct * 100) / 10000, minFee);
+  const vipDiscount = parseFloat(state.config?.vip_discount_percent || "0");
+  const fee = +(baseFee * (100 - vipDiscount) / 100).toFixed(4);
   const total = +(raw + fee + gas).toFixed(4);
 
   document.getElementById("calc-seller").textContent = `${raw} TON`;
@@ -439,7 +441,8 @@ async function loadWallet() {
       const title = document.createElement("strong");
       title.textContent = tx.type.replaceAll("_", " ");
       const amount = document.createElement("span");
-      amount.textContent = `${Number(tx.available_delta) >= 0 ? "+" : ""}${Number(tx.available_delta).toFixed(3)} TON`;
+      const totalDelta = Number(tx.available_delta) + Number(tx.locked_delta);
+      amount.textContent = `${totalDelta > 0 ? "+" : ""}${totalDelta.toFixed(3)} TON`;
       const date = document.createElement("small");
       date.textContent = new Date(tx.created_at).toLocaleString("ru-RU");
       row.append(title, amount, date);
@@ -472,7 +475,7 @@ async function loadAdminPanel() {
     withdrawals.withdrawals.forEach((w) => {
       const row = document.createElement("div"); row.className = "wallet-history-row";
       const info = document.createElement("span");
-      info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status}`;
+      info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status} · ${w.destination_wallet}`;
       const paid = document.createElement("button"); paid.className = "btn btn-ghost"; paid.textContent = "✓ Отмечено выплаченным";
       paid.onclick = async () => {
         const tx_hash = window.prompt("Вставьте hash уже отправленной TON-транзакции:");
@@ -515,7 +518,7 @@ document.getElementById("btn-wallet-deposit").addEventListener("click", async ()
     const intent = data.intent;
     const box = document.getElementById("wallet-deposit-instructions");
     box.classList.remove("hidden");
-    box.textContent = `Сеть: ${intent.network.toUpperCase()} · Отправьте не менее ${amount} TON на адрес ${intent.address} с комментарием ${intent.memo}. Комиссия сервиса: ${intent.fee_percent}%. Реквизиты действуют до ${new Date(intent.expires_at).toLocaleTimeString("ru-RU")}.`;
+    box.textContent = `Сеть: ${intent.network.toUpperCase()} · Отправьте ${amount} TON (минимум ${intent.minimum_ton} TON) на адрес ${intent.address} с комментарием ${intent.memo}. Комиссия сервиса: ${intent.fee_percent}%. Реквизиты действуют до ${new Date(intent.expires_at).toLocaleTimeString("ru-RU")}.`;
     showToast("Реквизиты созданы. Не забудьте комментарий.");
   } catch(e) { showToast(e.message); }
 });
