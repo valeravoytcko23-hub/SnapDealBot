@@ -401,6 +401,157 @@ class Database:
                                     )
                 return deal
 
+
+    async def reserve_wallet_deal_payment(self, deal_code: str, buyer_id: int) -> dict:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", deal_code.upper())
+                if not row:
+                    raise ValueError("Сделка не найдена")
+                deal = dict(row)
+                if deal.get("buyer_id") != buyer_id:
+                    raise ValueError("Оплатить из баланса может только покупатель")
+                if deal["status"] != "nft_deposited":
+                    raise ValueError("Сделка пока не готова к оплате")
+                await conn.execute("INSERT INTO wallet_accounts(user_id) VALUES($1) ON CONFLICT DO NOTHING", buyer_id)
+                account = await conn.fetchrow("SELECT * FROM wallet_accounts WHERE user_id=$1 FOR UPDATE", buyer_id)
+                amount = Decimal(str(deal["total_buyer_ton"]))
+                if account["available_ton"] < amount:
+                    raise ValueError("Недостаточно доступного баланса кошелька")
+                await conn.execute(
+                    "UPDATE wallet_accounts SET available_ton=available_ton-$2,locked_ton=locked_ton+$2,updated_at=NOW() WHERE user_id=$1",
+                    buyer_id, amount
+                )
+                await conn.execute(
+                    """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id)
+                       VALUES($1,'deal_payment_hold',$2,$3,$4,'deal',$5)""",
+                    buyer_id, -amount, amount, f"deal-wallet-hold:{deal_code.upper()}", deal_code.upper()
+                )
+                updated = await conn.fetchrow(
+                    """UPDATE deals SET status='paid',payment_source='wallet',
+                       payment_tx=$2,payout_state='pending',updated_at=NOW()
+                       WHERE deal_code=$1 AND status='nft_deposited' RETURNING *""",
+                    deal_code.upper(), f"wallet:{deal_code.upper()}"
+                )
+                if not updated:
+                    raise ValueError("Не удалось зарезервировать оплату")
+                return dict(updated)
+
+    async def list_wallet_payout_jobs(self, limit: int = 20) -> list[dict]:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT * FROM deals WHERE status='paid' AND payment_source='wallet'
+                   AND payout_state IN ('pending','nft_sent') ORDER BY updated_at LIMIT $1""", limit
+            )
+            return [dict(row) for row in rows]
+
+    async def claim_wallet_nft_payout(self, deal_code: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """UPDATE deals SET payout_state='nft_sending',updated_at=NOW()
+                   WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
+                     AND payout_state='pending' RETURNING *""", deal_code.upper()
+            )
+            return dict(row) if row else None
+
+    async def mark_wallet_nft_sent(self, deal_code: str, tx_hash: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """UPDATE deals SET nft_payout_tx=$2,payout_state='nft_sent',updated_at=NOW()
+                   WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
+                     AND payout_state='nft_sending' RETURNING *""", deal_code.upper(), tx_hash
+            )
+            return dict(row) if row else None
+
+    async def mark_wallet_payout_manual_review(self, deal_code: str, error: str) -> None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE deals SET payout_state='manual_review',ai_summary=COALESCE(ai_summary,'') || $2,
+                   updated_at=NOW() WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
+                     AND payout_state='nft_sending'""",
+                deal_code.upper(), f"\n[Wallet payout manual review] {error[:500]}"
+            )
+
+    async def settle_wallet_deal(self, deal_code: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", deal_code.upper())
+                if not row:
+                    return None
+                deal = dict(row)
+                if deal["status"] != "paid" or deal.get("payment_source") != "wallet" or deal.get("payout_state") != "nft_sent":
+                    return None
+                buyer_id, seller_id = deal.get("buyer_id"), deal.get("seller_id")
+                if not buyer_id or not seller_id:
+                    raise RuntimeError("Internal escrow deal has no buyer or seller")
+                total = Decimal(str(deal["total_buyer_ton"]))
+                price = Decimal(str(deal["price_ton"]))
+                fee = Decimal(str(deal["fee_ton"]))
+                gas = Decimal(str(deal["gas_reserve_ton"]))
+                await conn.execute("INSERT INTO wallet_accounts(user_id) VALUES($1) ON CONFLICT DO NOTHING", seller_id)
+                await conn.execute(
+                    "UPDATE wallet_accounts SET locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1",
+                    buyer_id, total
+                )
+                await conn.execute(
+                    "UPDATE wallet_accounts SET available_ton=available_ton+$2,updated_at=NOW() WHERE user_id=$1",
+                    seller_id, price
+                )
+                await conn.execute(
+                    """INSERT INTO wallet_ledger(user_id,entry_type,locked_delta,idempotency_key,reference_type,reference_id)
+                       VALUES($1,'deal_payment_settled',$2,$3,'deal',$4)""",
+                    buyer_id, -total, f"deal-wallet-settle-buyer:{deal_code.upper()}", deal_code.upper()
+                )
+                await conn.execute(
+                    """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id)
+                       VALUES($1,'deal_sale_credit',$2,$3,'deal',$4)""",
+                    seller_id, price, f"deal-wallet-settle-seller:{deal_code.upper()}", deal_code.upper()
+                )
+                platform_amount = fee + gas
+                await conn.execute(
+                    "UPDATE wallet_platform_account SET balance_ton=balance_ton+$1 WHERE id=1",
+                    platform_amount
+                )
+                await conn.execute(
+                    """INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
+                       VALUES('deal_fee_and_gas',$1,$2,$3)""",
+                    platform_amount, deal_code.upper(), f"platform-deal-settlement:{deal_code.upper()}"
+                )
+                updated = await conn.fetchrow(
+                    """UPDATE deals SET status='completed',payout_state='completed',
+                       ton_payout_tx='internal-ledger',fee_payout_tx='internal-ledger',
+                       updated_at=NOW() WHERE deal_code=$1 AND status='paid' AND payout_state='nft_sent'
+                       RETURNING *""", deal_code.upper()
+                )
+                if not updated:
+                    raise RuntimeError("Could not finalize internal wallet deal")
+                for uid in (seller_id, buyer_id):
+                    await conn.execute("UPDATE users SET deals_completed=deals_completed+1 WHERE id=$1", uid)
+                    referrer_id = await conn.fetchval("SELECT referred_by FROM users WHERE id=$1", uid)
+                    if referrer_id and referrer_id != uid:
+                        reward = (fee * settings.WALLET_REFERRAL_REWARD_PERCENT / Decimal("100")).quantize(Decimal("0.000000001"))
+                        if reward > 0:
+                            await conn.execute("INSERT INTO wallet_accounts(user_id) VALUES($1) ON CONFLICT DO NOTHING", referrer_id)
+                            inserted = await conn.fetchval(
+                                """INSERT INTO referral_rewards(referrer_id,referred_id,deal_code,amount_ton)
+                                   VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id""",
+                                referrer_id, uid, deal_code.upper(), reward
+                            )
+                            if inserted:
+                                await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,updated_at=NOW() WHERE user_id=$1", referrer_id, reward)
+                                await conn.execute(
+                                    """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id)
+                                       VALUES($1,'referral_reward',$2,$3,'deal',$4)""",
+                                    referrer_id, reward, f"referral-reward:{uid}:{deal_code.upper()}", deal_code.upper()
+                                )
+                return dict(updated)
+
     async def cancel_or_expire_deals(self) -> list[dict]:
         assert self.pool is not None
         changed: list[dict] = []
