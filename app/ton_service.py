@@ -52,39 +52,79 @@ def addresses_equal(addr1: str | None, addr2: str | None) -> bool:
         return False
 
 
+def _ordinary_transaction_succeeded(transaction: dict) -> bool:
+    """Accept the documented TonAPI 'type' field and legacy fixture alias."""
+    return (
+        transaction.get("success") is True
+        and transaction.get("aborted") is False
+        and transaction.get("type", transaction.get("transaction_type")) == "TransOrd"
+        and transaction.get("raw") is not None
+    )
+
+
+def _internal_unbounced_message(message: dict) -> bool:
+    # TonAPI's low-level Message carries source/destination and bounce status.
+    # Older fixtures additionally expose msg_type; when present it must agree.
+    if message.get("bounced") is not False:
+        return False
+    if "msg_type" in message and message.get("msg_type") != "int_msg":
+        return False
+    return bool(message.get("source"))
+
+
+def _plain_text_comment(message: dict) -> str | None:
+    """Read only explicitly decoded text; never interpret arbitrary raw BOCs."""
+    body = message.get("decoded_body")
+    if isinstance(body, dict) and isinstance(body.get("text"), str):
+        value = body["text"].strip()
+        return value or None
+
+    decoded = message.get("message")
+    if isinstance(decoded, str) and not message.get("message_decode_error"):
+        value = decoded.strip()
+        if value:
+            return value
+
+    data = message.get("msg_data")
+    if isinstance(data, dict) and data.get("@type") in {"msg.dataText", "msg.dataDecryptedText"}:
+        encoded = data.get("text")
+        if isinstance(encoded, str):
+            import base64
+            try:
+                value = base64.b64decode(encoded, validate=True).decode("utf-8").strip()
+            except (ValueError, UnicodeDecodeError):
+                return None
+            return value or None
+    return None
+
+
+def _is_zero_opcode(message: dict) -> bool:
+    opcode = message.get("op_code", message.get("opcode"))
+    if opcode is None:
+        data = message.get("msg_data")
+        return isinstance(data, dict) and data.get("@type") == "msg.dataText"
+    return str(opcode).lower() in {"0x00000000", "0", "00000000"}
+
+
 def extract_native_ton_transfer_candidate(transaction: dict, escrow_address: str) -> dict | None:
-    """Strictly extract a plain TON transfer from a low-level account transaction.
+    """Strictly extract a plain TON transfer from a TonAPI account transaction.
 
     This is a candidate decoder, not a payment-credit decision: callers must
     still match the deal/deposit intent, expected sender, amount and business
     state in the database. Unknown or partially decoded messages fail closed.
     """
-    if not isinstance(transaction, dict):
-        return None
-    if transaction.get("success") is not True or transaction.get("aborted") is not False:
-        return None
-    if transaction.get("transaction_type") != "TransOrd":
-        return None
-    if transaction.get("raw") is None:
+    if not isinstance(transaction, dict) or not _ordinary_transaction_succeeded(transaction):
         return None
 
     message = transaction.get("in_msg")
-    if not isinstance(message, dict):
-        return None
-    if message.get("msg_type") != "int_msg" or message.get("bounced") is not False:
+    if not isinstance(message, dict) or not _internal_unbounced_message(message):
         return None
     if not addresses_equal(message.get("destination"), escrow_address):
         return None
-    sender = message.get("source")
-    if not sender:
-        return None
-    if str(message.get("op_code") or "").lower() not in {"0x00000000", "0"}:
+    if not _is_zero_opcode(message):
         return None
 
-    body = message.get("decoded_body")
-    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
-        return None
-    comment = body["text"].strip()
+    comment = _plain_text_comment(message)
     if not comment:
         return None
 
@@ -108,7 +148,7 @@ def extract_native_ton_transfer_candidate(transaction: dict, escrow_address: str
         "kind": "native_ton_transfer",
         "transaction_hash": tx_hash,
         "lt": tx_lt,
-        "sender": sender,
+        "sender": message["source"],
         "recipient": message["destination"],
         "amount_nano": amount_nano,
         "comment": comment,
@@ -121,17 +161,10 @@ def extract_nft_ownership_notification_candidate(
     """Recognize a TEP-62 ownership_assigned notification for manual review only."""
     if not isinstance(transaction, dict):
         return None
-    if (
-        transaction.get("success") is not True
-        or transaction.get("aborted") is not False
-        or transaction.get("transaction_type") != "TransOrd"
-        or transaction.get("raw") is None
-    ):
+    if not _ordinary_transaction_succeeded(transaction):
         return None
     message = transaction.get("in_msg")
-    if not isinstance(message, dict):
-        return None
-    if message.get("msg_type") != "int_msg" or message.get("bounced") is not False:
+    if not isinstance(message, dict) or not _internal_unbounced_message(message):
         return None
     if not addresses_equal(message.get("destination"), escrow_address):
         return None
@@ -147,7 +180,7 @@ def extract_nft_ownership_notification_candidate(
         return None
     try:
         tx_lt = int(transaction["lt"])
-        tx_hash = str(transaction["hash"]).lower()
+        tx_hash = normalize_ton_hash(transaction["hash"])
     except (KeyError, ValueError, TypeError):
         return None
     if tx_lt <= 0 or not tx_hash:
