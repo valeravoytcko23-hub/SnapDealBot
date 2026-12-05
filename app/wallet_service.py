@@ -478,7 +478,7 @@ class WalletService:
                    WHERE d.status='open' ORDER BY d.created_at LIMIT $1""", limit
             )
             return [{"id":r["id"],"deal_code":r["deal_code"],"opened_by":r["opened_by"],
-                     "username":r["username"],"reason":r["reason"],"status":r["status"],
+                     "username":r["username"],"reason":r["reason"],"status":r["status"],"previous_deal_status":r["previous_deal_status"],
                      "created_at":r["created_at"].isoformat()} for r in rows]
 
     async def resolve_dispute(self, dispute_id: int, admin_id: int, decision: str, resolution: str) -> None:
@@ -496,6 +496,8 @@ class WalletService:
                 deal = dict(deal_row)
                 previous = dispute["previous_deal_status"] or "nft_deposited"
                 next_status = previous
+                if decision == "continue" and previous == "awaiting_nft_return":
+                    next_status = "nft_deposited"
                 if decision == "return_to_seller":
                     if previous == "paid":
                         if deal.get("payment_source") != "wallet" or deal.get("payout_state") != "pending":
@@ -510,10 +512,17 @@ class WalletService:
                         )
                         await conn.execute("UPDATE deals SET payout_state='refunded' WHERE deal_code=$1",deal["deal_code"])
                     next_status = "awaiting_nft_return"
-                await conn.execute(
-                    "UPDATE deals SET status=$2,updated_at=NOW() WHERE deal_code=$1 AND status='disputed'",
-                    deal["deal_code"], next_status,
-                )
+                if decision == "continue" and previous == "awaiting_nft_return":
+                    await conn.execute(
+                        """UPDATE deals SET status=$2,step_expires_at=NOW()+($3 * INTERVAL '1 minute'),updated_at=NOW()
+                           WHERE deal_code=$1 AND status='disputed'""",
+                        deal["deal_code"], next_status, settings.STEP_TIMEOUT_MINUTES,
+                    )
+                else:
+                    await conn.execute(
+                        "UPDATE deals SET status=$2,updated_at=NOW() WHERE deal_code=$1 AND status='disputed'",
+                        deal["deal_code"], next_status,
+                    )
                 await conn.execute(
                     """UPDATE deal_disputes SET status='resolved',decision=$2,resolution=$3,
                        resolved_by=$4,resolved_at=NOW() WHERE id=$1""",
