@@ -11,10 +11,18 @@ def verify_telegram_init_data(init_data: str) -> dict:
     if not init_data:
         raise HTTPException(status_code=401, detail="Missing Telegram initData")
 
-    parsed = dict(parse_qsl(init_data, strict_parsing=True))
+    try:
+        pairs = parse_qsl(init_data, strict_parsing=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail="Malformed Telegram initData") from exc
+    parsed = dict(pairs)
+    if len(parsed) != len(pairs):
+        raise HTTPException(status_code=401, detail="Duplicate fields in Telegram initData")
     received_hash = parsed.pop("hash", None)
     if not received_hash:
         raise HTTPException(status_code=401, detail="Missing hash in initData")
+    if not settings.BOT_TOKEN:
+        raise HTTPException(status_code=503, detail="Telegram authentication is not configured")
 
     data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
     secret_key = hmac.new(b"WebAppData", settings.BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
@@ -36,7 +44,13 @@ def verify_telegram_init_data(init_data: str) -> dict:
     if not user_raw:
         raise HTTPException(status_code=401, detail="No user payload in initData")
 
-    return json.loads(user_raw)
+    try:
+        user = json.loads(user_raw)
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=401, detail="Invalid user payload in initData") from exc
+    if not isinstance(user, dict) or not str(user.get("id", "")).isdigit():
+        raise HTTPException(status_code=401, detail="Invalid Telegram user payload")
+    return user
 
 
 async def get_current_tg_user(x_telegram_init_data: str = Header(default="")) -> dict:
