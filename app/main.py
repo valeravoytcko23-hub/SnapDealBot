@@ -633,8 +633,7 @@ async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depend
 async def api_admin_approve_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user, "finance")
     try:
-        await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
-        return {"status": "approved"}
+        return await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
