@@ -472,10 +472,11 @@ async def process_wallet_withdrawal_jobs() -> None:
         claimed = await wallet_service.claim_withdrawal(job["id"])
         if not claimed:
             continue
+        submitted_tx_hash = None
         try:
             amount_ton = Decimal(str(claimed["amount_ton"]))
             comment = f"SnapDeal withdrawal #{claimed['id']}"
-            await ton_service.transfer_ton(
+            submitted_tx_hash = await ton_service.transfer_ton(
                 destination_wallet=claimed["destination_wallet"],
                 amount_ton=amount_ton,
                 comment=comment,
@@ -494,7 +495,10 @@ async def process_wallet_withdrawal_jobs() -> None:
             logger.info("Wallet withdrawal %s broadcast and recorded", claimed["id"])
         except Exception as exc:
             logger.exception("Withdrawal %s requires manual reconciliation", claimed["id"])
-            await wallet_service.mark_withdrawal_manual_review(claimed["id"], str(exc))
+            review_note = str(exc)
+            if submitted_tx_hash:
+                review_note = f"{review_note}; submitted transaction hash: {submitted_tx_hash}"
+            await wallet_service.mark_withdrawal_manual_review(claimed["id"], review_note)
 
 
 async def watcher_loop(stop_event: asyncio.Event) -> None:
