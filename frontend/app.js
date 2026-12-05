@@ -510,6 +510,52 @@ async function refreshDealMessages(dealCode) {
   try {
     const data = await api(`/api/deals/${encodeURIComponent(dealCode)}`);
     if (!state.currentDeal || state.currentDeal.deal_code !== dealCode) return;
+    const disputePanel = document.getElementById("dispute-room");
+    disputePanel.classList.toggle("hidden", deal.status !== "disputed");
+    if (deal.status === "disputed") {
+      const disputeList = document.getElementById("dispute-message-list");
+      const disputeCompose = document.getElementById("dispute-message-compose");
+      const disputeInput = document.getElementById("dispute-message-input");
+      const disputeSend = document.getElementById("btn-dispute-message-send");
+      disputeList.replaceChildren();
+      try {
+        const disputeData = await api(`/api/deals/${deal.deal_code}/dispute/messages`);
+        (disputeData.messages || []).forEach((item) => {
+          const line = document.createElement("div");
+          line.className = "chat-message";
+          const author = document.createElement("strong");
+          author.textContent = Number(item.sender_id) === Number(state.user?.id) ? "Вы" : (item.username || "Участник");
+          const body = document.createElement("p");
+          body.textContent = item.body;
+          const time = document.createElement("small");
+          time.textContent = new Date(item.created_at).toLocaleString();
+          line.append(author, body, time);
+          disputeList.appendChild(line);
+        });
+      } catch (error) {
+        const note = document.createElement("p");
+        note.textContent = error.message || "Не удалось загрузить обсуждение спора.";
+        disputeList.appendChild(note);
+      }
+      disputeCompose.classList.toggle("hidden", !isParticipant);
+      disputeSend.onclick = async () => {
+        const message = disputeInput.value.trim();
+        if (!message) return;
+        disputeSend.disabled = true;
+        try {
+          await api(`/api/deals/${deal.deal_code}/dispute/messages`, {
+            method: "POST", body: JSON.stringify({ message })
+          });
+          disputeInput.value = "";
+          await openDealRoom(deal.deal_code);
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          disputeSend.disabled = false;
+        }
+      };
+    }
+
     renderDealMessages(data.messages || []);
     renderAIChatMessages(data.messages || []);
   } catch (_) {
