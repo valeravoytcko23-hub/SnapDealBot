@@ -813,6 +813,7 @@ async function loadWallet() {
     document.getElementById("wallet-locked").textContent = `${Number(w.locked_ton).toFixed(3)} TON`;
     document.getElementById("wallet-total").textContent = `${Number(w.total_ton).toFixed(3)} TON`;
     document.getElementById("wallet-vip").textContent = String(w.vip_tier || "standard").toUpperCase();
+    document.getElementById("wallet-vip-info").textContent = `Скидка VIP: ${Number(w.vip_discount_percent || 0)}% · ${w.deals_completed} завершённых сделок · оборот ${Number(w.volume_ton || 0).toFixed(2)} TON`;
     document.getElementById("wallet-deposit-amount").min = w.minimum_deposit_ton || "10";
     const history = await api("/api/wallet/history");
     const historyEl = document.getElementById("wallet-history");
@@ -848,7 +849,7 @@ async function loadAdminPanel() {
     const o = data.overview;
     const overview = document.getElementById("admin-overview");
     overview.innerHTML = "";
-    [["Пользователи",o.users],["Открытые споры",o.open_disputes],["Заявки на вывод",o.pending_withdrawals],["Платежи на сверке",o.pending_wallet_payouts],["Баланс пользователей",Number(o.user_available_ton).toFixed(3)+" TON"],["Резерв платформы",Number(o.platform_reserve_ton).toFixed(3)+" TON"]].forEach(([k,v]) => {
+    [["Пользователи",o.users],["Открытые споры",o.open_disputes],["Заявки на вывод",o.pending_withdrawals],["Пополнения на сверке",o.pending_deposit_reviews],["Платежи на сверке",o.pending_wallet_payouts],["Баланс пользователей",Number(o.user_available_ton).toFixed(3)+" TON"],["Резерв платформы",Number(o.platform_reserve_ton).toFixed(3)+" TON"]].forEach(([k,v]) => {
       const item = document.createElement("div");
       const label = document.createElement("span"); label.textContent = k;
       const value = document.createElement("strong"); value.textContent = v;
