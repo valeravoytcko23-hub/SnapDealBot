@@ -1058,6 +1058,25 @@ class Database:
                     "deal_match_reason": reason,
                 }
 
+    async def get_finalized_ton_candidate(self, network: str, account: str, transaction_hash: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT decoded_candidate, trace_is_finalized
+                FROM ton_transaction_inbox
+                WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                """,
+                network.lower(), account, transaction_hash.lower(),
+            )
+            if not row:
+                return None
+            candidate = row["decoded_candidate"]
+            if isinstance(candidate, str):
+                candidate = json.loads(candidate)
+            return {"candidate": candidate, "trace_is_finalized": row["trace_is_finalized"] is True}
+
+
     async def apply_verified_ton_candidate(self, network: str, account: str, transaction_hash: str) -> dict | None:
         """Atomically convert fully matched, finalized chain evidence into one deal transition."""
         assert self.pool is not None
