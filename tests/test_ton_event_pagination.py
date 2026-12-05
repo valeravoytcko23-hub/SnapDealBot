@@ -56,5 +56,68 @@ class TonEventPaginationTests(unittest.IsolatedAsyncioTestCase):
         })
 
 
+
+
+class RawTonTransactionDecoderTests(unittest.TestCase):
+    def setUp(self):
+        self.transaction = {
+            "hash": "ABCDEF",
+            "lt": "12345",
+            "transaction_type": "TransOrd",
+            "success": True,
+            "aborted": False,
+            "raw": "boc",
+            "compute_phase": {"success": True},
+            "action_phase": {"success": True},
+            "in_msg": {
+                "msg_type": "int_msg",
+                "bounced": False,
+                "source": "0:" + "1" * 64,
+                "destination": "0:" + "2" * 64,
+                "value": "1500000000",
+                "op_code": "0x00000000",
+                "decoded_body": {"text": "SDW-0123456789ABCDEF"},
+            },
+        }
+
+    def test_extracts_plain_ton_transfer_using_integer_nano_amount(self):
+        from app.ton_service import extract_native_ton_transfer_candidate
+
+        candidate = extract_native_ton_transfer_candidate(
+            self.transaction, "0:" + "2" * 64
+        )
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate["amount_nano"], Decimal("1500000000"))
+        self.assertEqual(candidate["comment"], "SDW-0123456789ABCDEF")
+        self.assertEqual(candidate["lt"], 12345)
+
+    def test_rejects_bounced_or_failed_transaction(self):
+        from app.ton_service import extract_native_ton_transfer_candidate
+
+        for field, value in (("bounced", True), ("success", False), ("aborted", True)):
+            tx = {**self.transaction, "in_msg": dict(self.transaction["in_msg"])}
+            if field == "bounced":
+                tx["in_msg"]["bounced"] = value
+            else:
+                tx[field] = value
+            self.assertIsNone(
+                extract_native_ton_transfer_candidate(tx, "0:" + "2" * 64)
+            )
+
+    def test_rejects_unknown_or_incomplete_message_body(self):
+        from app.ton_service import extract_native_ton_transfer_candidate
+
+        tx = {**self.transaction, "in_msg": dict(self.transaction["in_msg"])}
+        tx["in_msg"]["op_code"] = "0x12345678"
+        self.assertIsNone(
+            extract_native_ton_transfer_candidate(tx, "0:" + "2" * 64)
+        )
+        tx["in_msg"]["op_code"] = "0x00000000"
+        tx["in_msg"]["decoded_body"] = {}
+        self.assertIsNone(
+            extract_native_ton_transfer_candidate(tx, "0:" + "2" * 64)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
