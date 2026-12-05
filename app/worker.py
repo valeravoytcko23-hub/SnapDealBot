@@ -6,7 +6,7 @@ from app.config import settings
 from app.database import db
 from app.ton_service import (
     ton_service, addresses_equal, normalize_ton_address, NANO,
-    extract_escrow_transaction_candidate,
+    extract_escrow_transaction_candidate, validate_finalized_trace,
 )
 from app.bot import notify_deal_users
 from app.wallet_service import wallet_service
@@ -36,6 +36,13 @@ async def ingest_low_level_ton_transactions() -> None:
         await db.store_ton_transaction_candidate(
             network, escrow_addr, transaction, candidate
         )
+        if candidate is not None:
+            trace = await ton_service.fetch_trace(tx_hash)
+            finality = await ton_service.fetch_trace_finality(tx_hash)
+            finalized, reason = validate_finalized_trace(trace, finality)
+            await db.attach_ton_trace_evidence(
+                network, escrow_addr, tx_hash, trace, finality, finalized, reason
+            )
         await db.mark_ton_transaction_ingested(
             network, escrow_addr, tx_lt, tx_hash
         )
