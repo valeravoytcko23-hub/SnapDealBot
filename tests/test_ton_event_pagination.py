@@ -197,6 +197,42 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+
+class NftCurrentOwnerEvidenceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_persists_owner_match_without_financial_side_effects(self):
+        from app import worker
+
+        escrow = "0:" + "2" * 64
+        nft = "0:" + "3" * 64
+        with patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(
+            return_value={"owner_address": escrow}
+        )), patch.object(worker.db, "attach_nft_owner_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit:
+            await worker.verify_nft_candidate_owner(
+                worker.settings.TON_NETWORK.lower(), escrow, "nfttx", nft, escrow
+            )
+
+        attach.assert_awaited_once_with(
+            worker.settings.TON_NETWORK.lower(), escrow, "nfttx",
+            escrow, True, "escrow_is_current_owner"
+        )
+        credit.assert_not_awaited()
+
+    async def test_records_non_escrow_owner_as_unverified(self):
+        from app import worker
+
+        escrow = "0:" + "2" * 64
+        seller = "0:" + "1" * 64
+        with patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(
+            return_value={"owner_address": seller}
+        )), patch.object(worker.db, "attach_nft_owner_evidence", new=AsyncMock()) as attach:
+            await worker.verify_nft_candidate_owner(
+                worker.settings.TON_NETWORK.lower(), escrow, "nfttx", "0:" + "3" * 64, escrow
+            )
+
+        self.assertEqual(attach.await_args.args[-2:], (False, "nft_not_owned_by_escrow"))
+
+
 class RawNftNotificationDecoderTests(unittest.TestCase):
     def test_extracts_only_structurally_complete_ownership_notification(self):
         from app.ton_service import extract_nft_ownership_notification_candidate
