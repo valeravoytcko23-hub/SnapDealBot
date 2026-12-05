@@ -20,7 +20,7 @@ def normalize_ton_hash(value: object) -> str:
     if not text:
         return ""
     hex_candidate = text[2:] if text.startswith("0x") else text
-    if len(hex_candidate) % 2 == 0:
+    if len(hex_candidate) == 64:
         try:
             bytes.fromhex(hex_candidate)
         except ValueError:
