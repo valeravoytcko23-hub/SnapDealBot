@@ -452,6 +452,11 @@ async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
     return {"payouts": await db.list_chain_payouts_for_review()}
 
+@app.get("/api/admin/refunds")
+async def api_admin_refunds(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"refunds": await db.list_refunds_for_review()}
+
 
 @app.get("/api/admin/disputes")
 async def api_admin_disputes(tg_user: dict = Depends(get_current_tg_user)):
