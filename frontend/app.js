@@ -196,7 +196,9 @@ function tonToNano(value) {
   return (whole * 1000000000n + fraction).toString();
 }
 
-function dealStatusLabel(status) {
+function dealStatusLabel(status, payoutState) {
+  if (status === "paid" && payoutState === "manual_review") return "Выплата на сверке";
+  if (status === "paid" && ["sending", "nft_sent", "seller_paid", "fee_paid"].includes(payoutState)) return "Исполнение сделки";
   return ({
     created: "Ожидает участника",
     awaiting_nft: "Ожидает NFT",
@@ -241,9 +243,9 @@ function renderDealGuide(deal, myId) {
       note: "Никому не сообщайте seed-фразу. Не подтверждайте транзакции, которые не открывали сами из комнаты сделки."
     },
     paid: {
-      title: "Оплата получена — идёт исполнение сделки",
-      intro: "Платёж зафиксирован. Передача NFT и расчёт могут выполняться отдельными подтверждаемыми операциями.",
-      steps: ["Не отправляйте повторную оплату и не создавайте дубликат сделки.", "Следите за обновлением статуса в комнате.", "Если статус долго не меняется, обратитесь в поддержку и укажите код сделки."],
+      title: deal.payout_state === "manual_review" ? "Выплата требует ручной сверки" : "Оплата получена — идёт исполнение сделки",
+      intro: deal.payout_state === "manual_review" ? "Оплата подтверждена, но один из этапов передачи требует проверки оператором." : "Платёж зафиксирован. Передача NFT и расчёт могут выполняться отдельными подтверждаемыми операциями.",
+      steps: deal.payout_state === "manual_review" ? ["Не отправляйте повторную оплату и не создавайте новую сделку.", "Не просите контрагента переводить активы напрямую.", "Сохраните код сделки и дождитесь сверки транзакций оператором."] : ["Не отправляйте повторную оплату и не создавайте дубликат сделки.", "Следите за обновлением статуса в комнате.", "Если статус долго не меняется, обратитесь в поддержку и укажите код сделки."],
       note: "При неопределённом результате блокчейн-перевода сделка может потребовать ручной сверки. Не пытайтесь инициировать повторный перевод самостоятельно."
     },
     completed: {
@@ -440,7 +442,7 @@ async function openDealRoom(dealCode) {
     switchTab("deal");
 
     document.getElementById("deal-code-badge").textContent = deal.deal_code;
-    document.getElementById("deal-status-badge").textContent = dealStatusLabel(deal.status);
+    document.getElementById("deal-status-badge").textContent = dealStatusLabel(deal.status, deal.payout_state);
     document.getElementById("deal-img").src = safeImageUrl(deal.nft_image);
     document.getElementById("deal-room-title").textContent = `P2P-сделка ${deal.deal_code}`;
     document.getElementById("deal-terms").textContent = deal.terms_note || "Дополнительные условия не указаны. Ориентируйтесь на цену и подтверждённые действия в комнате сделки.";
@@ -785,7 +787,7 @@ async function loadAdminPanel() {
     });
     if (!withdrawals.withdrawals.length) wEl.textContent = "Активных заявок нет.";
     const payouts = await api("/api/admin/payouts");
-    const pEl = document.getElementById("admin-payouts"); pEl.innerHTML = "";
+    const pEl = document.getElementById("admin-payouts"); pEl.replaceChildren();
     payouts.payouts.forEach((p) => {
       const row = document.createElement("div"); row.className = "wallet-history-row";
       const info = document.createElement("span");
@@ -803,6 +805,33 @@ async function loadAdminPanel() {
       row.append(info,confirm); pEl.appendChild(row);
     });
     if (!payouts.payouts.length) pEl.textContent = "Незавершённых выплат нет.";
+
+    const chainPayouts = await api("/api/admin/chain-payouts");
+    const chainEl = document.getElementById("admin-chain-payouts");
+    chainEl.replaceChildren();
+    chainPayouts.payouts.forEach((p) => {
+      const row = document.createElement("div");
+      row.className = "wallet-history-row";
+      const info = document.createElement("span");
+      info.textContent = `${p.deal_code} · ${p.payout_state} · NFT: ${p.nft_payout_tx || "—"} · TON: ${p.ton_payout_tx || "—"} · fee: ${p.fee_payout_tx || "—"} · ${p.payout_error || "нужна сверка"}`;
+      row.appendChild(info);
+      chainEl.appendChild(row);
+    });
+    if (!chainPayouts.payouts.length) chainEl.textContent = "Незавершённых on-chain выплат нет.";
+
+    const refunds = await api("/api/admin/refunds");
+    const refundsEl = document.getElementById("admin-refunds");
+    refundsEl.replaceChildren();
+    refunds.refunds.forEach((r) => {
+      const row = document.createElement("div");
+      row.className = "wallet-history-row";
+      const info = document.createElement("span");
+      info.textContent = `${r.deal_code} · ${r.status} · NFT: ${r.nft_address} · tx: ${r.refund_tx || "не сохранён"} · ${r.payout_error || "ожидает сверки"}`;
+      row.appendChild(info);
+      refundsEl.appendChild(row);
+    });
+    if (!refunds.refunds.length) refundsEl.textContent = "Возвратов на ручной проверке нет.";
+
     const disputes = await api("/api/admin/disputes");
     const dEl = document.getElementById("admin-disputes"); dEl.innerHTML = "";
     disputes.disputes.forEach((d) => {
