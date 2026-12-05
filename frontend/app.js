@@ -1040,7 +1040,7 @@ async function loadAdminPanel() {
         paid.onclick = async () => {
           const tx_hash = window.prompt("Сначала отправьте TON и проверьте адрес/сумму в TON Explorer. Вставьте hash:");
           if (!tx_hash) return;
-          try { await api(`/api/admin/withdrawals/${w.id}/paid`,{method:"POST",body:JSON.stringify({tx_hash})}); showToast("Выплата зафиксирована"); loadWallet(); }
+          try { const result = await api(`/api/admin/withdrawals/${w.id}/paid`,{method:"POST",body:JSON.stringify({tx_hash})}); showToast(result.status === "awaiting_second_approval" ? "Первое подтверждение записано. Требуется другой администратор." : "Выплата зафиксирована"); loadWallet(); }
           catch(e){showToast(e.message);}
         };
         row.appendChild(paid);
