@@ -3,31 +3,43 @@
 Готовый проект для деплоя на **Render** с базой данных **PostgreSQL (Neon)**, интеграцией **TON Connect**, проверкой блокчейна через **TON API (`tonapi.io`)**, автоматической выплатой активов через `tonutils` и встроенным **ИИ-модулем** (анти-скам проверка NFT и помощник в сделке).
 
 ## Структура репозитория
-- `render.yaml` — конфигурация деплоя на Render
-- `requirements.txt` — зависимости Python
-- `schema.sql` — таблицы PostgreSQL (`users`, `deals`, `transactions_log`, `deal_messages`)
-- `app/config.py` — настройки, экономика (`5%`, минимум `0.2 TON`, резерв газа `0.15 TON`, таймер `20 мин`)
-- `app/database.py` — работа с PostgreSQL и блокировками транзакций (`FOR UPDATE`)
-- `app/ton_service.py` — работа с TON API, проверка NFT и отправка NFT/TON с `ESCROW_WALLET`
-- `app/ai_service.py` — ИИ-проверка коллекций на подделки и чат-помощник внутри сделки
-- `app/worker.py` — фоновый воркер отслеживания входящих NFT и оплат в сети TON
-- `app/bot.py` — Telegram-бот (`aiogram 3`) и уведомления
-- `app/main.py` — FastAPI API + статика Mini App
-- `frontend/` — интерфейс Mini App в графитово-тёмной теме с неоново-голубыми и золотыми акцентами
+- `render.yaml` — Render Blueprint: HTTP API и отдельный Background Worker
+- `app/main.py` — только FastAPI API и Mini App; не запускает Telegram polling или TON watcher
+- `app/worker_main.py` — отдельный runtime для Telegram polling и фоновых TON-задач
+- `app/worker.py` — watcher, обработка входящих TON-событий и payout jobs
+- `app/config.py` — настройки сети, кошельков, комиссий и безопасных флагов
+- `app/database.py` — PostgreSQL, транзакции и блокировки
+- `app/ton_service.py` — TON API, проверка NFT и транзакций, отправка активов
+- `app/wallet_service.py` — внутренний ledger, депозиты и выводы
+- `schema.sql` — схема PostgreSQL и идемпотентные миграции
+- `TESTNET_E2E_RUNBOOK.md` — инструкция полного Testnet-прогона
+- `deploy/WORKER_VPS.md` — запуск отдельного Worker на Ubuntu/Debian VPS без Render Background Worker
+- `frontend/` — Telegram Mini App
 
-## Как запустить на Render
-1. Создайте новый репозиторий на GitHub и загрузите все файлы из архива.
-2. Зарегистрируйте бесплатный API-ключ на [tonapi.io](https://tonapi.io).
-3. Создайте 2 новых кошелька в Tonkeeper:
-   - **Кошелёк гаранта (`ESCROW_MNEMONIC`)** — 24 слова сид-фразы (пополните его на ~`0.5–1 TON` для стартового газа).
-   - **Кошелёк прибыли (`FEE_WALLET`)** — публичный адрес `UQ...`, куда автоматически улетает ваша комиссия `5%`.
-4. На **Render** нажмите **New + → Blueprint** (или **Web Service**), подключите репозиторий и заполните переменные окружения из `.env.example`:
-   - `BOT_TOKEN`, `BOT_USERNAME`, `WEBAPP_URL`
-   - `DATABASE_URL` (строка подключения из Neon)
-   - `TONAPI_KEY`, `ESCROW_MNEMONIC`, `FEE_WALLET`
-   - `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
-5. В `@BotFather` пропишите адрес вашего Render-сервиса в настройках кнопки меню / Web App.
+## Развёртывание
 
+### HTTP API
+Существующий Render Web Service обслуживает только HTTP API:
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port $PORT
+```
+API использует публичный `ESCROW_ADDRESS`; мнемоника подписи не должна находиться в окружении API.
+
+### Фоновый Worker
+Telegram polling и TON watcher должны работать в отдельном постоянно запущенном процессе:
+```bash
+python -m app.worker_main
+```
+Worker использует ту же PostgreSQL базу, что и API, и отдельный `ESCROW_MNEMONIC`. PostgreSQL advisory lock не позволяет запустить два активных экземпляра.
+
+Render Blueprint содержит платный Background Worker. Если Render не подходит, разверните Worker на отдельном Linux VPS по инструкции [deploy/WORKER_VPS.md](deploy/WORKER_VPS.md). Не запускайте Worker внутри HTTP API ради обхода тарифа: это смешивает границы доступа к signing mnemonic и может привести к остановке polling при рестарте веб-процесса.
+
+Для локальной установки зависимостей:
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
 
 ## Production hardening notes
 
