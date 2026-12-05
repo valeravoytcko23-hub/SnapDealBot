@@ -35,3 +35,12 @@ This decoder is deliberately **not wired to credit balances or mark deals paid y
 ## Legacy event decoder safety switch
 
 `TON_HIGH_LEVEL_EVENTS_ENABLED` defaults to `false`. This intentionally pauses financial processing based on TonAPI high-level event actions until the low-level transaction and message decoder has been validated and integrated. It can be enabled only for isolated Testnet experiments; do not enable it on Mainnet. The new low-level reader/decoder is currently an inspection layer and does not credit deposits or mark deals paid.
+
+
+## Low-level transaction evidence inbox
+
+The worker now polls the escrow account's low-level blockchain transaction endpoint and stores every returned transaction in `ton_transaction_inbox`, keyed by network/account/hash and protected by a second logical-time uniqueness constraint. Raw provider JSON and any strict plain-TON transfer candidate are retained for audit. The transaction cursor advances only after the raw row is present in PostgreSQL.
+
+Every ingested row starts as `pending_review`. This ingestion path does not credit wallet balances, mark deals paid, or initiate payouts. The decoded candidate is only a parser result; it is not proof of deal intent, sender authorization, sufficient amount, or finalized trace. NFT and complex message bodies remain unclassified until a deterministic low-level decoder and trace validation are implemented.
+
+The low-level inbox is now polled independently of the legacy high-level event decoder. The latter remains disabled by default via `TON_HIGH_LEVEL_EVENTS_ENABLED=false`.
