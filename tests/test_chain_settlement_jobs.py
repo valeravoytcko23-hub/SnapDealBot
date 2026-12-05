@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 from app import worker
@@ -24,7 +25,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(credit.await_args.args[:3], (
             "wallet-deposit-tx", "SDW-0123456789ABCDEF", "sender-wallet"
         ))
-        self.assertEqual(str(credit.await_args.args[3]), "2")
+        self.assertEqual(credit.await_args.args[3], Decimal("2"))
         self.assertTrue(credit.await_args.kwargs["allow_credit"])
         apply.assert_not_awaited()
 
