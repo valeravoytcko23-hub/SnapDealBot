@@ -103,8 +103,18 @@ class Database:
                 "platinum": settings.VIP_PLATINUM_DISCOUNT_PERCENT,
             }.get(vip_tier, Decimal("0"))
             if vip_discount > 0:
-                amounts["fee_ton"] = (amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_UP)
-                amounts["total_buyer_ton"] = (amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]).quantize(Decimal("0.0001"))
+                discounted_fee = (amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")).quantize(
+                    Decimal("0.0001"), rounding=ROUND_UP
+                )
+                # The 0.5 TON floor remains a hard minimum in the <=300 TON tier,
+                # including after an existing VIP discount is applied.
+                if amounts["price_ton"] <= settings.LARGE_DEAL_COMMISSION_THRESHOLD_TON:
+                    amounts["fee_ton"] = max(discounted_fee, settings.MIN_COMMISSION_TON)
+                else:
+                    amounts["fee_ton"] = discounted_fee
+                amounts["total_buyer_ton"] = (
+                    amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]
+                ).quantize(Decimal("0.0001"))
             for _ in range(10):
                 deal_code = self._generate_code()
                 exists = await conn.fetchval("SELECT 1 FROM deals WHERE deal_code = $1", deal_code)
