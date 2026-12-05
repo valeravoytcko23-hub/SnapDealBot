@@ -153,6 +153,7 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
                  "children": [],
              })), \
              patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as trace_evidence, \
+             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()), \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint, \
              patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit, \
              patch.object(worker.db, "mark_deal_paid", new=AsyncMock()) as mark_paid:
@@ -181,6 +182,7 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(return_value=True)), \
              patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(side_effect=RuntimeError("provider unavailable"))), \
              patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()), \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
             await worker.ingest_low_level_ton_transactions()
 
@@ -205,6 +207,7 @@ class NftCurrentOwnerEvidenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(
             return_value={"owner_address": escrow}
         )), patch.object(worker.db, "attach_nft_owner_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()), \
              patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit:
             await worker.verify_nft_candidate_owner(
                 worker.settings.TON_NETWORK.lower(), escrow, "nfttx", nft, escrow
@@ -223,7 +226,8 @@ class NftCurrentOwnerEvidenceTests(unittest.IsolatedAsyncioTestCase):
         seller = "0:" + "1" * 64
         with patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(
             return_value={"owner_address": seller}
-        )), patch.object(worker.db, "attach_nft_owner_evidence", new=AsyncMock()) as attach:
+        )), patch.object(worker.db, "attach_nft_owner_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()):
             await worker.verify_nft_candidate_owner(
                 worker.settings.TON_NETWORK.lower(), escrow, "nfttx", "0:" + "3" * 64, escrow
             )
@@ -361,7 +365,8 @@ class PendingTraceRefreshTests(unittest.IsolatedAsyncioTestCase):
                  return_value=[{"transaction_hash": "abc123"}]
              )) as pending, \
              patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(return_value=trace)), \
-             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach:
+             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()):
             await worker.refresh_pending_ton_trace_evidence()
 
         pending.assert_awaited_once()
