@@ -308,3 +308,5 @@ CREATE TABLE IF NOT EXISTS wallet_proof_challenges (
 CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
     ON wallet_proof_challenges(user_id, wallet_address, expires_at)
     WHERE consumed_at IS NULL;
+
+ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
