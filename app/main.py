@@ -226,6 +226,9 @@ async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = D
         )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=401, detail="TON wallet proof is invalid") from exc
+    except Exception as exc:
+        logger.exception("TON wallet proof verification provider error")
+        raise HTTPException(status_code=502, detail="Не удалось проверить TON-кошелёк в сети") from exc
     if not await db.consume_wallet_proof_challenge(user_id, payload.payload):
         raise HTTPException(status_code=409, detail="Wallet proof challenge was already used")
     await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
@@ -495,6 +498,9 @@ async def api_wallet_withdraw(payload: WalletWithdrawRequest, tg_user: dict = De
         raise HTTPException(status_code=503, detail="Вывод реальных средств отключён до завершения проверки custody-настроек")
     try:
         destination = normalize_ton_address(payload.destination_wallet)
+        verified_wallet = await db.get_user_wallet(int(tg_user["id"]))
+        if not verified_wallet or not addresses_equal(verified_wallet, destination):
+            raise HTTPException(status_code=403, detail="Для вывода подтвердите владение кошельком и используйте привязанный адрес")
         withdrawal = await wallet_service.request_withdrawal(int(tg_user["id"]), payload.amount_ton, destination)
         return {"withdrawal": withdrawal}
     except ValueError as exc:
