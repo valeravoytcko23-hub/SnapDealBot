@@ -784,4 +784,51 @@ class Database:
             return [dict(r) for r in rows]
 
 
+    async def get_ton_event_cursor(self, network: str, account: str) -> int | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT last_lt FROM ton_event_checkpoints WHERE network=$1 AND account=$2",
+                network.lower(), account,
+            )
+            return int(value) if value is not None else None
+
+    async def is_ton_event_processed(self, event_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            return bool(await conn.fetchval(
+                "SELECT 1 FROM ton_processed_events WHERE event_id=$1", event_id
+            ))
+
+    async def mark_ton_event_processed(
+        self, network: str, account: str, event_id: str, event_lt: int
+    ) -> None:
+        """Atomically persist event idempotency and advance the account checkpoint."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    """
+                    INSERT INTO ton_processed_events(event_id, network, account, event_lt)
+                    VALUES($1, $2, $3, $4)
+                    ON CONFLICT(event_id) DO NOTHING
+                    """,
+                    event_id, network.lower(), account, int(event_lt),
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO ton_event_checkpoints(network, account, last_lt, last_event_id)
+                    VALUES($1, $2, $3, $4)
+                    ON CONFLICT(network, account) DO UPDATE
+                    SET last_lt=GREATEST(ton_event_checkpoints.last_lt, EXCLUDED.last_lt),
+                        last_event_id=CASE
+                            WHEN EXCLUDED.last_lt >= ton_event_checkpoints.last_lt
+                            THEN EXCLUDED.last_event_id
+                            ELSE ton_event_checkpoints.last_event_id
+                        END,
+                        updated_at=NOW()
+                    """,
+                    network.lower(), account, int(event_lt), event_id,
+                )
+
 db = Database()
