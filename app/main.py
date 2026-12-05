@@ -541,6 +541,18 @@ async def api_add_dispute_message(deal_code: str, payload: DisputeMessageRequest
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/admin/finance/reconciliation")
+async def api_admin_finance_reconciliation(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"reconciliation": await wallet_service.finance_reconciliation()}
+
+
+@app.get("/api/admin/audit-log")
+async def api_admin_audit_log(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"events": await wallet_service.admin_audit_log()}
+
+
 @app.get("/api/admin/overview")
 async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
