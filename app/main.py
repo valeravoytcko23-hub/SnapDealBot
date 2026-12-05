@@ -669,8 +669,7 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user, "finance")
     try:
-        await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
-        return {"status": "paid"}
+        return await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
