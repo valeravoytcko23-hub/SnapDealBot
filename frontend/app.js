@@ -153,7 +153,8 @@ function recalcPrice() {
   const rawFee = Math.ceil(raw * pct * 100) / 10000;
   const baseFee = raw > threshold ? rawFee : Math.max(rawFee, minFee);
   const vipDiscount = parseFloat(state.config?.vip_discount_percent || "0");
-  const fee = +(baseFee * (100 - vipDiscount) / 100).toFixed(4);
+  const discountedFee = +(baseFee * (100 - vipDiscount) / 100).toFixed(4);
+  const fee = raw > threshold ? discountedFee : Math.max(discountedFee, minFee);
   const total = +(raw + fee + gas).toFixed(4);
 
   document.getElementById("calc-seller").textContent = `${raw} TON`;
