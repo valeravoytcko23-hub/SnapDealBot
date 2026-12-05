@@ -189,7 +189,7 @@ function safeImageUrl(value) {
 }
 
 function tonToNano(value) {
-  const match = /^(\\d+)(?:\\.(\\d{1,9}))?$/.exec(String(value ?? "").trim());
+  const match = /^(\d+)(?:\.(\d{1,9}))?$/.exec(String(value ?? "").trim());
   if (!match) throw new Error("Некорректная сумма TON");
   const whole = BigInt(match[1]);
   const fraction = BigInt((match[2] || "").padEnd(9, "0"));
@@ -392,6 +392,17 @@ document.getElementById("btn-open-code").addEventListener("click", () => {
 });
 
 document.getElementById("btn-back-list").addEventListener("click", closeDealRoom);
+document.getElementById("btn-refresh-deal").addEventListener("click", async () => {
+  if (!state.currentDeal) return;
+  const button = document.getElementById("btn-refresh-deal");
+  button.disabled = true;
+  try {
+    await openDealRoom(state.currentDeal.deal_code);
+    showToast("Статус сделки обновлён");
+  } finally {
+    button.disabled = false;
+  }
+});
 
 function renderTimer(expiresIso) {
   if (state.timerInterval) clearInterval(state.timerInterval);
@@ -542,17 +553,24 @@ async function openDealRoom(dealCode) {
         let nanoAmount;
         try { nanoAmount = tonToNano(deal.total_buyer_ton); }
         catch (error) { return showToast(error.message); }
-        await tonConnectUI.sendTransaction({
-          validUntil: Math.floor(Date.now() / 1000) + 600,
-          messages: [
-            {
-              address: deal.escrow_wallet,
-              amount: nanoAmount,
-              payload: stringToBase64Comment(deal.deal_code),
-            },
-          ],
-        });
-        showToast("Транзакция отправлена! Ожидаем подтверждение сети...");
+        payBtn.disabled = true;
+        try {
+          await tonConnectUI.sendTransaction({
+            validUntil: Math.floor(Date.now() / 1000) + 600,
+            messages: [
+              {
+                address: deal.escrow_wallet,
+                amount: nanoAmount,
+                payload: stringToBase64Comment(deal.deal_code),
+              },
+            ],
+          });
+          showToast("Запрос отправлен в кошелёк. Ожидаем подтверждение сети...");
+        } catch (error) {
+          showToast(error?.message || "Кошелёк не подтвердил транзакцию");
+        } finally {
+          payBtn.disabled = false;
+        }
       };
       actionsEl.appendChild(payBtn);
 
@@ -575,9 +593,17 @@ async function openDealRoom(dealCode) {
       refundBtn.className = "btn btn-danger";
       refundBtn.textContent = "↩️ Забрать NFT обратно на кошелёк";
       refundBtn.onclick = async () => {
-        await api(`/api/deals/${deal.deal_code}/refund-nft`, { method: "POST" });
-        showToast("NFT возвращён на ваш кошелёк");
-        openDealRoom(deal.deal_code);
+        if (!window.confirm("Запросить возврат NFT? Не отправляйте повторную транзакцию, пока операция выполняется.")) return;
+        refundBtn.disabled = true;
+        try {
+          await api(`/api/deals/${deal.deal_code}/refund-nft`, { method: "POST" });
+          showToast("Запрос возврата принят. Проверяем результат в сети.");
+          await openDealRoom(deal.deal_code);
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          refundBtn.disabled = false;
+        }
       };
       actionsEl.appendChild(refundBtn);
     }
@@ -587,8 +613,17 @@ async function openDealRoom(dealCode) {
       cancelBtn.className = "btn btn-danger";
       cancelBtn.textContent = "✖️ Отменить сделку";
       cancelBtn.onclick = async () => {
-        await api(`/api/deals/${deal.deal_code}/cancel`, { method: "POST" });
-        openDealRoom(deal.deal_code);
+        if (!window.confirm("Отменить эту сделку? Это действие нельзя отменить.")) return;
+        cancelBtn.disabled = true;
+        try {
+          await api(`/api/deals/${deal.deal_code}/cancel`, { method: "POST" });
+          showToast("Сделка отменена");
+          await openDealRoom(deal.deal_code);
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          cancelBtn.disabled = false;
+        }
       };
       actionsEl.appendChild(cancelBtn);
     }
