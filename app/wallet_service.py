@@ -194,7 +194,13 @@ class WalletService:
                 "available_ton": str(row["available_ton"]),
                 "locked_ton": str(row["locked_ton"]),
                 "total_ton": str(row["available_ton"] + row["locked_ton"]),
-                "vip_tier": tier, "deals_completed": deals,
+                "vip_tier": tier,
+                "vip_discount_percent": str({
+                    "silver": settings.VIP_SILVER_DISCOUNT_PERCENT,
+                    "gold": settings.VIP_GOLD_DISCOUNT_PERCENT,
+                    "platinum": settings.VIP_PLATINUM_DISCOUNT_PERCENT,
+                }.get(tier, Decimal("0"))),
+                "deals_completed": deals,
                 "volume_ton": str(volume), "referrals": int(referral_count or 0),
                 "referral_code": str(user_id),
                 "network": settings.TON_NETWORK,
@@ -293,12 +299,13 @@ class WalletService:
         async with pool.acquire() as conn:
             users = await conn.fetchval("SELECT COUNT(*) FROM users")
             open_disputes = await conn.fetchval("SELECT COUNT(*) FROM deal_disputes WHERE status='open'")
-            pending_withdrawals = await conn.fetchval("SELECT COUNT(*) FROM wallet_withdrawals WHERE status='pending_review'")
+            pending_withdrawals = await conn.fetchval("SELECT COUNT(*) FROM wallet_withdrawals WHERE status IN ('pending_review','approved','processing','manual_review')")
+            pending_deposit_reviews = await conn.fetchval("SELECT COUNT(*) FROM wallet_deposit_reviews WHERE status='pending_review'")
             pending_wallet_payouts = await conn.fetchval("SELECT COUNT(*) FROM deals WHERE payment_source='wallet' AND status='paid' AND payout_state IN ('nft_sending','manual_review','nft_sent')")
             deposits = await conn.fetchval("SELECT COALESCE(SUM(gross_ton),0) FROM wallet_deposits")
             accounts = await conn.fetchrow("SELECT COALESCE(SUM(available_ton),0) AS available,COALESCE(SUM(locked_ton),0) AS locked FROM wallet_accounts")
             platform = await conn.fetchval("SELECT balance_ton FROM wallet_platform_account WHERE id=1")
-            return {"users": int(users), "open_disputes": int(open_disputes), "pending_withdrawals": int(pending_withdrawals), "pending_wallet_payouts": int(pending_wallet_payouts),
+            return {"users": int(users), "open_disputes": int(open_disputes), "pending_withdrawals": int(pending_withdrawals), "pending_deposit_reviews": int(pending_deposit_reviews), "pending_wallet_payouts": int(pending_wallet_payouts),
                     "gross_deposits_ton": str(deposits), "user_available_ton": str(accounts["available"]), "user_locked_ton": str(accounts["locked"]), "platform_reserve_ton": str(platform or 0)}
 
     async def admin_withdrawals(self, limit: int = 100) -> list[dict]:
