@@ -1,4 +1,3 @@
-import asyncio
 import logging
 from html import escape as html_escape
 import pathlib
