@@ -1,0 +1,64 @@
+# TON Testnet end-to-end release runbook
+
+This runbook is for an isolated **TON Testnet** rehearsal only. It does not authorize Mainnet custody or payouts. The chain worker can automatically execute a chain-paid deal on Testnet, so never point it at a Mainnet mnemonic, address, API endpoint, or funded wallet.
+
+## 1. Isolation and preflight
+
+- Use two separately controlled Testnet wallets: seller and buyer. Use a third, dedicated Testnet escrow wallet for `ESCROW_MNEMONIC` / `ESCROW_ADDRESS`, and a Testnet fee-recipient wallet for `FEE_WALLET`.
+- Fund only those Testnet wallets with Testnet TON. Confirm every address in a Testnet explorer before starting.
+- Set `TON_NETWORK=testnet` and a Testnet TONAPI key. Confirm the application reports the Testnet network and uses `https://testnet.tonapi.io`.
+- Keep production secrets out of the Testnet environment. Do not copy a production mnemonic or production database URL into this rehearsal.
+- Use a disposable PostgreSQL database and apply the current `schema.sql`. Save the schema migration output.
+- Start the API and the dedicated worker from the same Testnet environment. Do not run multiple workers; the advisory lock should reject a second worker.
+- Capture the deployed commit SHA, environment name (not secret values), wallet addresses, and start time in the test record.
+
+**Important:** Testnet chain-deal payout is enabled by the Testnet worker path and does not rely on the Mainnet custody flags as a safety barrier. The worker must therefore have only Testnet signing material.
+
+## 2. Happy-path: two-wallet chain deal
+
+1. Seller connects the seller wallet and creates a deal for a Testnet NFT. Record the deal code, NFT item address, seller address, expected price, fee, gas reserve, and total buyer amount.
+2. Buyer opens the deal and connects the buyer wallet. Verify the buyer address is the intended Testnet wallet.
+3. Seller transfers the exact NFT item to the Testnet escrow address with the deal-specific comment/instructions shown by the app.
+4. Wait for TonAPI indexing. Confirm the worker ingests the transaction, resolves a non-emulated finalized trace, verifies the NFT's current owner is escrow, and changes the deal to `nft_deposited`. Record the inbound transaction hash and explorer URL.
+5. Buyer sends exactly `total_buyer_ton` to escrow with the deal-specific payment comment. Do not round the amount or reuse a transaction.
+6. Wait for indexing and trace finalization. Confirm the deal changes to `paid` only after exact sender, recipient, amount-in-nanotons, deal match, and finalized trace checks pass.
+7. Observe the worker payout sequence: NFT to buyer, sale amount to seller, fee to fee wallet. Confirm each submitted hash is persisted before the next payout step and each recipient-side transfer is independently confirmed.
+8. Confirm the deal reaches `completed`; verify NFT ownership at buyer, exact TON received by seller and fee wallet, and all three payout hashes in the database / admin reconciliation view.
+
+## 3. Negative and recovery scenarios
+
+Run each scenario with a fresh deal or fresh Testnet wallet state. Record expected state and actual state.
+
+| Scenario | Expected result |
+|---|---|
+| NFT transfer from a wallet other than the registered seller | No deal transition; no payment accepted |
+| NFT item address or escrow recipient does not match the deal | No `nft_deposited` transition |
+| Buyer sends less than the exact expected amount, even by 1 nanoton | No `paid` transition |
+| Payment comes from a different buyer wallet or to a different escrow address | No `paid` transition |
+| Same finalized transaction is delivered twice | Second delivery has no business side effect |
+| Trace is emulated, incomplete, bounced, failed, or still pending | Keep evidence pending; do not advance the deal |
+| TonAPI is temporarily unavailable / indexing is delayed | Retry evidence lookup; do not invent success or submit a second payment |
+| Worker is stopped before a payout starts | Pending payout may be claimed once after restart |
+| Worker stops after a broadcast hash was persisted | Stale in-flight payout moves to `manual_review`; reconcile the exact hash on-chain before any operator action |
+| A payout step fails after an earlier step succeeded | Deal remains in manual review with prior step hashes retained; never blindly repeat a transfer |
+
+For a restart test, deliberately stop the Testnet worker only after observing a payout submission hash in the database. Restart it and verify that the operation is quarantined for reconciliation rather than automatically broadcasting the same step again. Do not simulate this against Mainnet.
+
+## 4. Evidence to retain
+
+For each run, retain:
+
+- commit SHA and sanitized runtime configuration (never secrets or mnemonic words);
+- deal code and the seller, buyer, escrow, and fee-wallet Testnet addresses;
+- NFT deposit, buyer payment, NFT payout, seller payout, and fee payout hashes;
+- explorer URLs and recipient-side transaction evidence;
+- observed deal status / payout state after each step;
+- worker logs around ingestion, trace refresh, payout submission, restart, and manual review;
+- before/after wallet balances and finance reconciliation output;
+- pass/fail, timestamps, and a short note for every negative scenario.
+
+## 5. Exit criteria
+
+The rehearsal passes only when the happy path completes with exact values and recipient-side evidence, every negative case leaves the deal in the expected safe state, duplicate delivery is idempotent, and worker restart never causes an ambiguous transfer to be retried automatically.
+
+A successful mocked/unit test suite is not a substitute for this live Testnet rehearsal. A Testnet pass is not a Mainnet security review. Keep PR #5 Draft and keep Mainnet custody/payout automation disabled until the Testnet evidence, disposable-PostgreSQL migration rehearsal, Render worker provisioning, independent security review, and operational sign-off are complete.
