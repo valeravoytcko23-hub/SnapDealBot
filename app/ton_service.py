@@ -236,6 +236,23 @@ class TonService:
             headers["Authorization"] = f"Bearer {settings.TONAPI_KEY}"
         return headers
 
+    async def get_wallet_public_key(self, wallet_input: str) -> str:
+        """Read the on-chain wallet public key used by TON Connect proof verification."""
+        wallet_address = normalize_ton_address(wallet_input)
+        url = f"{settings.tonapi_base_url}/v2/accounts/{wallet_address}"
+        async with httpx.AsyncClient(timeout=15) as client:
+            response = await client.get(url, headers=self._headers())
+            response.raise_for_status()
+            data = response.json()
+        public_key = str(data.get("public_key") or "").lower()
+        if len(public_key) != 64:
+            raise ValueError("TON account public key is unavailable")
+        try:
+            bytes.fromhex(public_key)
+        except ValueError as exc:
+            raise ValueError("TON account public key is malformed") from exc
+        return public_key
+
     async def get_nft_info(self, nft_input: str) -> dict:
         nft_address = normalize_ton_address(nft_input)
         url = f"{settings.tonapi_base_url}/v2/nfts/{nft_address}"
