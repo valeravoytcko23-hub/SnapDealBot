@@ -269,7 +269,10 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             await worker.process_wallet_withdrawal_jobs()
 
         paid.assert_not_awaited()
-        review.assert_awaited_once_with(43, "recipient trace pending")
+        review.assert_awaited_once()
+        self.assertEqual(review.await_args.args[0], 43)
+        self.assertIn("recipient trace pending", review.await_args.args[1])
+        self.assertIn("submitted transaction hash: submitted-hash", review.await_args.args[1])
 
 
 if __name__ == "__main__":
