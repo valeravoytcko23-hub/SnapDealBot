@@ -12,6 +12,7 @@ const state = {
   selectedRole: "seller",
   currentDeal: null,
   timerInterval: null,
+  chatPollInterval: null,
   activeTab: "create",
   returnTab: "list",
   dealRequestId: 0,
@@ -173,7 +174,9 @@ function switchTab(tab) {
 
 function closeDealRoom() {
   if (state.timerInterval) clearInterval(state.timerInterval);
+  if (state.chatPollInterval) clearInterval(state.chatPollInterval);
   state.timerInterval = null;
+  state.chatPollInterval = null;
   state.currentDeal = null;
   switchTab(state.returnTab || "list");
 }
@@ -405,6 +408,56 @@ document.getElementById("btn-refresh-deal").addEventListener("click", async () =
     button.disabled = false;
   }
 });
+
+function renderDealMessages(messages) {
+  const box = document.getElementById("chat-box");
+  box.replaceChildren();
+  const participantMessages = (messages || []).filter((message) =>
+    ["seller", "buyer", "participant"].includes(message.sender_role)
+  );
+  if (!participantMessages.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-empty";
+    empty.textContent = "Пока нет сообщений. Напишите контрагенту, чтобы согласовать детали.";
+    box.appendChild(empty);
+    return;
+  }
+  participantMessages.forEach((message) => {
+    const item = document.createElement("div");
+    item.className = `chat-msg deal-chat-msg ${message.sender_role === "seller" ? "seller" : "buyer"}`;
+    const meta = document.createElement("small");
+    meta.textContent = message.sender_role === "seller" ? "Продавец" : message.sender_role === "buyer" ? "Покупатель" : "Участник";
+    const body = document.createElement("span");
+    body.textContent = message.message;
+    item.append(meta, body);
+    box.appendChild(item);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+function renderAIChatMessages(messages) {
+  const box = document.getElementById("ai-chat-box");
+  box.replaceChildren();
+  (messages || []).filter((message) => ["ai", "seller_ai", "buyer_ai", "participant_ai"].includes(message.sender_role)).forEach((message) => {
+    const item = document.createElement("div");
+    item.className = `chat-msg ${message.sender_role === "ai" ? "ai" : ""}`;
+    item.textContent = message.sender_role === "ai" ? `🤖 ИИ: ${message.message}` : `Вы: ${message.message}`;
+    box.appendChild(item);
+  });
+  box.scrollTop = box.scrollHeight;
+}
+
+async function refreshDealMessages(dealCode) {
+  if (!state.currentDeal || state.currentDeal.deal_code !== dealCode) return;
+  try {
+    const data = await api(`/api/deals/${encodeURIComponent(dealCode)}`);
+    if (!state.currentDeal || state.currentDeal.deal_code !== dealCode) return;
+    renderDealMessages(data.messages || []);
+    renderAIChatMessages(data.messages || []);
+  } catch (_) {
+    // A transient poll failure should not interrupt the deal room.
+  }
+}
 
 function renderTimer(expiresIso) {
   if (state.timerInterval) clearInterval(state.timerInterval);
@@ -648,20 +701,44 @@ async function openDealRoom(dealCode) {
       actionsEl.appendChild(disputeBtn);
     }
 
-    const chatBox = document.getElementById("chat-box");
-    chatBox.innerHTML = "";
-    (data.messages || []).forEach((m) => {
-      const div = document.createElement("div");
-      div.className = `chat-msg ${m.sender_role === "ai" ? "ai" : ""}`;
-      div.textContent = `${m.sender_role === "ai" ? "🤖 ИИ: " : ""}${m.message}`;
-      chatBox.appendChild(div);
-    });
+    renderDealMessages(data.messages || []);
+    renderAIChatMessages(data.messages || []);
+    if (state.chatPollInterval) clearInterval(state.chatPollInterval);
+    state.chatPollInterval = setInterval(() => refreshDealMessages(deal.deal_code), 7000);
     return true;
   } catch (e) {
     showToast(e.message);
     return false;
   }
 }
+
+document.getElementById("btn-deal-message-send").addEventListener("click", async () => {
+  if (!state.currentDeal) return;
+  const input = document.getElementById("deal-message-input");
+  const message = input.value.trim();
+  if (!message) return;
+  const button = document.getElementById("btn-deal-message-send");
+  button.disabled = true;
+  try {
+    await api(`/api/deals/${state.currentDeal.deal_code}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    });
+    input.value = "";
+    await refreshDealMessages(state.currentDeal.deal_code);
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById("deal-message-input").addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    document.getElementById("btn-deal-message-send").click();
+  }
+});
 
 document.getElementById("btn-ai-send").addEventListener("click", async () => {
   if (!state.currentDeal) return;
@@ -670,11 +747,12 @@ document.getElementById("btn-ai-send").addEventListener("click", async () => {
   if (!text) return;
   input.value = "";
   try {
-    await api(`/api/deals/${state.currentDeal.deal_code}/ai-chat`, {
+    const dealCode = state.currentDeal.deal_code;
+    await api(`/api/deals/${dealCode}/ai-chat`, {
       method: "POST",
       body: JSON.stringify({ message: text }),
     });
-    openDealRoom(state.currentDeal.deal_code);
+    await refreshDealMessages(dealCode);
   } catch (e) {
     showToast(e.message);
   }

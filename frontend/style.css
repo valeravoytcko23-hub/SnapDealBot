@@ -198,3 +198,11 @@ body.deal-room-open { overflow:hidden; }
   .deal-room-modal:not(.hidden) { padding-left:8px; padding-right:8px; }
   .deal-participants { grid-template-columns:1fr; }
 }
+
+.deal-chat-compose { display:flex; gap:8px; align-items:center; }
+.deal-chat-compose .input { min-width:0; flex:1; }
+.deal-chat-msg { display:flex; flex-direction:column; gap:5px; max-width:92%; }
+.deal-chat-msg.seller { align-self:flex-start; border-left:2px solid var(--gold); }
+.deal-chat-msg.buyer { align-self:flex-end; border-right:2px solid var(--cyan); }
+.deal-chat-msg small { color:var(--cyan); font-size:9px; font-weight:800; }
+.chat-empty { padding:14px; border:1px dashed var(--line); border-radius:12px; color:var(--muted); font-size:11px; line-height:1.55; text-align:center; }

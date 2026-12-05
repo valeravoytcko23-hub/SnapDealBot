@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from html import escape as html_escape
 import pathlib
 from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
@@ -89,6 +90,10 @@ class JoinDealRequest(BaseModel):
 
 class AIChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1000)
+
+
+class DealMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
 
 
 class WalletWithdrawRequest(BaseModel):
@@ -360,6 +365,46 @@ async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_
         raise HTTPException(status_code=502, detail="Результат перевода не подтверждён; сделка отправлена на ручную сверку")
 
 
+@app.post("/api/deals/{deal_code}/messages")
+async def api_send_deal_message(
+    deal_code: str,
+    payload: DealMessageRequest,
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    user_id = int(tg_user["id"])
+    deal = await db.get_deal(deal_code)
+    if not deal:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
+        raise HTTPException(status_code=403, detail="Писать в чат могут только участники сделки")
+    if deal["status"] in ("completed", "cancelled", "refunded"):
+        raise HTTPException(status_code=409, detail="Чат закрыт вместе со сделкой")
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Сообщение не может быть пустым")
+    role = "participant"
+    if user_id == deal.get("seller_id"):
+        role = "seller"
+    elif user_id == deal.get("buyer_id"):
+        role = "buyer"
+    saved = await db.add_deal_message(deal_code, user_id, role, message)
+    await notify_deal_users(
+        deal,
+        f"💬 Новое сообщение от {'продавца' if role == 'seller' else 'покупателя'} "
+        f"по сделке <code>{html_escape(deal['deal_code'])}</code>: "
+        f"{html_escape(message[:300])}",
+    )
+    return {
+        "message": {
+            "id": saved["id"],
+            "sender_id": saved["sender_id"],
+            "sender_role": saved["sender_role"],
+            "message": saved["message"],
+            "created_at": saved["created_at"].isoformat(),
+        }
+    }
+
+
 @app.post("/api/deals/{deal_code}/ai-chat")
 async def api_deal_ai_chat(
     deal_code: str,
@@ -379,7 +424,7 @@ async def api_deal_ai_chat(
     elif user_id == deal.get("buyer_id"):
         role = "buyer"
 
-    await db.add_deal_message(deal_code, user_id, role, payload.message)
+    await db.add_deal_message(deal_code, user_id, f"{role}_ai", payload.message.strip())
     history = await db.get_deal_messages(deal_code)
     reply = await ai_service.deal_assistant_reply(deal, history, payload.message)
     await db.add_deal_message(deal_code, None, "ai", reply)
