@@ -44,16 +44,29 @@ const tonConnectUI = new TON_CONNECT_UI.TonConnectUI({
   buttonRootId: "ton-connect-btn",
 });
 
+let walletProofChallengeReady = false;
+let walletProofChallengePromise = null;
+
 async function prepareWalletProof() {
+  if (walletProofChallengePromise) return walletProofChallengePromise;
+  walletProofChallengePromise = (async () => {
+    try {
+      const result = await api("/api/wallet/proof/challenge", { method: "POST", body: "{}" });
+      await tonConnectUI.setConnectRequestParameters({
+        state: "ready",
+        value: { tonProof: { payload: result.proof.payload } },
+      });
+      walletProofChallengeReady = true;
+    } catch (error) {
+      console.error("Unable to prepare TON wallet proof", error);
+      walletProofChallengeReady = false;
+      await tonConnectUI.setConnectRequestParameters({ state: "loading" });
+    }
+  })();
   try {
-    const result = await api("/api/wallet/proof/challenge", { method: "POST", body: "{}" });
-    await tonConnectUI.setConnectRequestParameters({
-      state: "ready",
-      value: { tonProof: { payload: result.proof.payload } },
-    });
-  } catch (error) {
-    console.error("Unable to prepare TON wallet proof", error);
-    await tonConnectUI.setConnectRequestParameters({ state: "loading" });
+    await walletProofChallengePromise;
+  } finally {
+    walletProofChallengePromise = null;
   }
 }
 
@@ -61,6 +74,7 @@ prepareWalletProof();
 
 tonConnectUI.onStatusChange(async (wallet) => {
   if (wallet?.account?.address) {
+    walletProofChallengeReady = false;
     const proof = wallet.connectItems?.tonProof?.proof;
     if (!proof) {
       state.walletAddress = "";
@@ -95,7 +109,7 @@ tonConnectUI.onStatusChange(async (wallet) => {
   } else {
     state.walletAddress = "";
     document.getElementById("prof-wallet").textContent = "Не подключён";
-    await prepareWalletProof();
+    if (!walletProofChallengeReady) await prepareWalletProof();
   }
 });
 
