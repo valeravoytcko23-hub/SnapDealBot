@@ -48,6 +48,26 @@ async def ingest_low_level_ton_transactions() -> None:
         )
 
 
+async def refresh_pending_ton_trace_evidence() -> None:
+    """Recheck traces that were still finalizing when first ingested."""
+    escrow_addr = ton_service.escrow_address
+    if not escrow_addr:
+        return
+    network = settings.TON_NETWORK.lower()
+    rows = await db.get_ton_candidates_needing_trace_refresh(network, escrow_addr, limit=50)
+    for row in rows:
+        tx_hash = str(row["transaction_hash"]).lower()
+        try:
+            trace = await ton_service.fetch_trace(tx_hash)
+            finality = await ton_service.fetch_trace_finality(tx_hash)
+            finalized, reason = validate_finalized_trace(trace, finality)
+            await db.attach_ton_trace_evidence(
+                network, escrow_addr, tx_hash, trace, finality, finalized, reason
+            )
+        except Exception:
+            logger.exception("Unable to refresh TON trace evidence for %s", tx_hash)
+
+
 async def process_blockchain_events() -> None:
     if not settings.TON_HIGH_LEVEL_EVENTS_ENABLED:
         return
@@ -294,6 +314,7 @@ async def watcher_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
             await ingest_low_level_ton_transactions()
+            await refresh_pending_ton_trace_evidence()
             await process_blockchain_events()
             await process_wallet_payout_jobs()
             await process_wallet_withdrawal_jobs()
