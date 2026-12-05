@@ -84,3 +84,8 @@ Existing `ADMIN_TG_IDS` entries retain full superadmin access. For least-privile
 Roles: `finance` (wallet/deposit/withdrawal/payout operations and finance views), `disputes` (dispute review and resolution), `support` and `operator` (read-only overview). Unknown roles and malformed role maps grant no access. Keep the legacy superadmin list restricted.
 
 Optional NFT safeguards: set `NFT_ALLOWED_COLLECTIONS` to a comma-separated list of normalized TON collection addresses to restrict new deals to those collections. Set `NFT_REQUIRE_VERIFIED=true` to reject NFTs not marked verified by TONAPI. Both safeguards are opt-in for backwards compatibility; configure and validate them before accepting real assets.
+
+
+### Two-person approval for high-value withdrawals
+
+Withdrawals at or above `HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON` (default: `10` TON) require approval from two distinct finance administrators before entering the worker's approved queue. The first approval is recorded and leaves the withdrawal in `pending_review`; the second distinct administrator completes approval. Repeated approval by the same administrator does not count twice. Lower-value withdrawals retain the existing single-approval flow. Set a threshold appropriate to operational policy before enabling custody; the worker never receives a withdrawal until the database status becomes `approved`.
