@@ -775,7 +775,7 @@ class Database:
             rows = await conn.fetch(
                 """
                 SELECT deal_code, seller_wallet, nft_address, status, refund_tx, payout_error, updated_at
-                FROM deals WHERE status IN ('refund_processing', 'refund_review')
+                FROM deals WHERE status IN ('refund_requested', 'refund_processing', 'refund_review')
                 ORDER BY updated_at ASC LIMIT $1;
                 """,
                 limit,
