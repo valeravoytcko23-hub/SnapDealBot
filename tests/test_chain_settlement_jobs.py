@@ -224,15 +224,15 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "destination_wallet": "0:" + "6" * 64,
             "amount_ton": Decimal("1.25"),
         }
-        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
-             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \\
-             patch.object(worker.wallet_service, "mark_stale_withdrawals_for_review", new=AsyncMock()) as stale, \\
-             patch.object(worker.wallet_service, "list_approved_withdrawals", new=AsyncMock(return_value=[job])), \\
-             patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \\
-             patch.object(worker.ton_service, "_escrow_address", "0:" + "7" * 64), \\
-             patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")) as send, \\
-             patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(return_value="recipient-hash")) as verify, \\
-             patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \\
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.wallet_service, "mark_stale_withdrawals_for_review", new=AsyncMock()) as stale, \
+             patch.object(worker.wallet_service, "list_approved_withdrawals", new=AsyncMock(return_value=[job])), \
+             patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \
+             patch.object(worker.ton_service, "_escrow_address", "0:" + "7" * 64), \
+             patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")) as send, \
+             patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(return_value="recipient-hash")) as verify, \
+             patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \
              patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
             await worker.process_wallet_withdrawal_jobs()
 
@@ -257,14 +257,14 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "destination_wallet": "0:" + "8" * 64,
             "amount_ton": Decimal("2"),
         }
-        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
-             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \\
-             patch.object(worker.wallet_service, "mark_stale_withdrawals_for_review", new=AsyncMock()), \\
-             patch.object(worker.wallet_service, "list_approved_withdrawals", new=AsyncMock(return_value=[job])), \\
-             patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \\
-             patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")), \\
-             patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(side_effect=RuntimeError("recipient trace pending"))), \\
-             patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \\
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.wallet_service, "mark_stale_withdrawals_for_review", new=AsyncMock()), \
+             patch.object(worker.wallet_service, "list_approved_withdrawals", new=AsyncMock(return_value=[job])), \
+             patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \
+             patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")), \
+             patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(side_effect=RuntimeError("recipient trace pending"))), \
+             patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \
              patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
             await worker.process_wallet_withdrawal_jobs()
 
