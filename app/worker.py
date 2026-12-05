@@ -16,6 +16,45 @@ logger = logging.getLogger("snapdeal.worker")
 DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
+async def verify_nft_candidate_owner(
+    network: str, account: str, transaction_hash: str,
+    nft_address: str, escrow_address: str
+) -> None:
+    """Check current indexed NFT owner and persist evidence without deal side effects."""
+    try:
+        info = await ton_service.get_nft_info(nft_address)
+        current_owner = info.get("owner_address")
+        verified = addresses_equal(current_owner, escrow_address)
+        reason = "escrow_is_current_owner" if verified else "nft_not_owned_by_escrow"
+    except Exception:
+        logger.exception("NFT owner lookup failed for %s", nft_address)
+        current_owner, verified, reason = None, False, "nft_owner_lookup_error"
+    await db.attach_nft_owner_evidence(
+        network, account, transaction_hash, current_owner, verified, reason
+    )
+
+
+async def refresh_pending_nft_owner_evidence() -> None:
+    """Retry current-owner checks until escrow ownership can be established."""
+    escrow_addr = ton_service.escrow_address
+    if not escrow_addr:
+        return
+    network = settings.TON_NETWORK.lower()
+    rows = await db.get_nft_candidates_needing_owner_refresh(network, escrow_addr, limit=50)
+    for row in rows:
+        candidate = row.get("decoded_candidate") or {}
+        nft_address = candidate.get("nft_item_address")
+        if not nft_address:
+            continue
+        try:
+            await verify_nft_candidate_owner(
+                network, escrow_addr, str(row["transaction_hash"]),
+                nft_address, escrow_addr,
+            )
+        except Exception:
+            logger.exception("Unable to refresh NFT owner evidence for %s", row["transaction_hash"])
+
+
 async def ingest_low_level_ton_transactions() -> None:
     """Persist low-level TON transactions for review without financial side effects."""
     escrow_addr = ton_service.escrow_address
@@ -48,6 +87,11 @@ async def ingest_low_level_ton_transactions() -> None:
             await db.attach_ton_trace_evidence(
                 network, escrow_addr, tx_hash, trace, finality, finalized, reason
             )
+            if candidate.get("kind") == "nft_ownership_assigned":
+                await verify_nft_candidate_owner(
+                    network, escrow_addr, tx_hash,
+                    candidate["nft_item_address"], escrow_addr,
+                )
         await db.mark_ton_transaction_ingested(
             network, escrow_addr, tx_lt, tx_hash
         )
@@ -320,6 +364,7 @@ async def watcher_loop(stop_event: asyncio.Event) -> None:
         try:
             await ingest_low_level_ton_transactions()
             await refresh_pending_ton_trace_evidence()
+            await refresh_pending_nft_owner_evidence()
             await process_blockchain_events()
             await process_wallet_payout_jobs()
             await process_wallet_withdrawal_jobs()
