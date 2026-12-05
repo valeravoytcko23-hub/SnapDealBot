@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import pathlib
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from fastapi import FastAPI, Depends, HTTPException, Query
@@ -54,12 +55,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SnapDeal TON NFT Escrow", lifespan=lifespan)
 
+def _cors_origins() -> list[str]:
+    configured = [item.strip() for item in settings.CORS_ALLOWED_ORIGINS.split(",") if item.strip()]
+    webapp = urlsplit(settings.WEBAPP_URL)
+    if webapp.scheme and webapp.netloc:
+        configured.append(f"{webapp.scheme}://{webapp.netloc}")
+    return sorted({origin.rstrip("/") for origin in configured if origin != "*"})
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Telegram-Init-Data"],
 )
 
 
@@ -312,27 +320,34 @@ async def api_cancel_deal(deal_code: str, tg_user: dict = Depends(get_current_tg
 @app.post("/api/deals/{deal_code}/refund-nft")
 async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     user_id = int(tg_user["id"])
-    deal = await db.get_deal(deal_code)
-    if not deal:
+    existing = await db.get_deal(deal_code)
+    if not existing:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
-    if deal.get("seller_id") != user_id:
+    if existing.get("seller_id") != user_id:
         raise HTTPException(status_code=403, detail="Вернуть NFT может только продавец")
-    if deal["status"] not in ("nft_deposited", "awaiting_nft_return"):
-        raise HTTPException(status_code=400, detail="Возврат NFT невозможен на данном этапе")
 
-    owned = await ton_service.is_nft_owned_by_escrow(deal["nft_address"])
-    if not owned:
-        raise HTTPException(status_code=400, detail="NFT не найден на кошельке гаранта")
+    deal = await db.claim_nft_refund(deal_code, user_id)
+    if not deal:
+        raise HTTPException(status_code=409, detail="Возврат уже выполняется или недоступен для этой сделки")
 
-    tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
-    updated = await db.mark_nft_returned(deal_code, tx_hash)
-    if updated:
-        await notify_deal_users(
-            updated,
-            f"↩️ <b>NFT по сделке {updated['deal_code']} возвращён продавцу.</b>",
-        )
+    try:
+        if not await ton_service.is_nft_owned_by_escrow(deal["nft_address"]):
+            await db.mark_refund_manual_review(deal_code, "Escrow ownership could not be confirmed")
+            raise HTTPException(status_code=409, detail="Не удалось подтвердить владение NFT; сделка отправлена на ручную проверку")
+        tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
+        updated = await db.mark_nft_returned(deal_code, tx_hash)
+        if not updated:
+            await db.mark_refund_manual_review(deal_code, "Transfer submitted but DB finalization failed")
+            raise HTTPException(status_code=409, detail="Перевод отправлен, требуется ручная сверка")
+        await notify_deal_users(updated, f"↩️ <b>NFT по сделке {updated['deal_code']} возвращён продавцу.</b>")
         return {"deal": serialize_deal(updated)}
-    raise HTTPException(status_code=400, detail="Не удалось обновить статус возврата")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A timeout can occur after broadcast; keep the claim closed to prevent duplicate sends.
+        logger.exception("NFT refund requires manual reconciliation for %s", deal_code)
+        await db.mark_refund_manual_review(deal_code, str(exc))
+        raise HTTPException(status_code=502, detail="Результат перевода не подтверждён; сделка отправлена на ручную сверку")
 
 
 @app.post("/api/deals/{deal_code}/ai-chat")
@@ -421,6 +436,11 @@ async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
 async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
     return {"withdrawals": await wallet_service.admin_withdrawals()}
+
+@app.get("/api/admin/chain-payouts")
+async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"payouts": await db.list_chain_payouts_for_review()}
 
 
 @app.get("/api/admin/disputes")

@@ -294,7 +294,6 @@ class Database:
                     return None
 
                 deal = dict(row)
-                await self.record_tx(conn, tx_hash, deal["deal_code"], "nft_in", None, nft_address)
                 updated = await conn.fetchrow(
                     """
                     UPDATE deals
@@ -302,13 +301,16 @@ class Database:
                         nft_deposit_tx = $2,
                         step_expires_at = $3,
                         updated_at = NOW()
-                    WHERE deal_code = $1 AND status = 'paid'
+                    WHERE deal_code = $1 AND status = 'awaiting_nft'
                     RETURNING *;
                     """,
                     deal["deal_code"],
                     tx_hash,
                     expires_at,
                 )
+                if not updated:
+                    return None
+                await self.record_tx(conn, tx_hash, deal["deal_code"], "nft_in", None, nft_address)
                 return dict(updated)
 
     async def mark_deal_paid(self, deal_code: str, tx_hash: str, received_ton: Decimal) -> dict | None:
@@ -339,6 +341,7 @@ class Database:
                     UPDATE deals
                     SET status = 'paid',
                         payment_tx = $2,
+                        payout_state = 'pending',
                         updated_at = NOW()
                     WHERE deal_code = $1
                     RETURNING *;
@@ -347,6 +350,67 @@ class Database:
                     tx_hash,
                 )
                 return dict(updated)
+
+    async def claim_chain_payout(self, deal_code: str) -> dict | None:
+        """Atomically claim a chain payout; uncertain sends must be reconciled, never retried blindly."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                UPDATE deals SET payout_state = 'sending', payout_error = NULL, updated_at = NOW()
+                WHERE deal_code = $1 AND status = 'paid' AND payment_source = 'chain'
+                  AND payout_state = 'pending'
+                RETURNING *;
+                """,
+                deal_code.upper(),
+            )
+            return dict(row) if row else None
+
+    async def record_chain_payout_step(self, deal_code: str, step: str, tx_hash: str) -> None:
+        columns = {
+            "nft": ("nft_payout_tx", "nft_sent"),
+            "seller": ("ton_payout_tx", "seller_paid"),
+            "fee": ("fee_payout_tx", "fee_paid"),
+        }
+        if step not in columns:
+            raise ValueError("Unknown chain payout step")
+        column, state = columns[step]
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                f"UPDATE deals SET {column} = $2, payout_state = $3, updated_at = NOW() "
+                "WHERE deal_code = $1 AND status = 'paid' AND payment_source = 'chain' "
+                "AND payout_state IN ('sending', 'nft_sent', 'seller_paid')",
+                deal_code.upper(), tx_hash, state,
+            )
+
+    async def mark_chain_payout_manual_review(self, deal_code: str, error: str) -> None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE deals SET payout_state = 'manual_review', payout_error = $2, updated_at = NOW()
+                WHERE deal_code = $1 AND status = 'paid' AND payment_source = 'chain'
+                  AND payout_state IN ('sending', 'nft_sent', 'seller_paid', 'fee_paid');
+                """,
+                deal_code.upper(), error[:1000],
+            )
+
+    async def list_chain_payouts_for_review(self, limit: int = 100) -> list[dict]:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT deal_code, buyer_wallet, seller_wallet, nft_address, price_ton, fee_ton,
+                       payout_state, payout_error, nft_payout_tx, ton_payout_tx, fee_payout_tx, updated_at
+                FROM deals
+                WHERE status = 'paid' AND payment_source = 'chain'
+                  AND payout_state IN ('pending', 'sending', 'nft_sent', 'seller_paid', 'fee_paid', 'manual_review')
+                ORDER BY updated_at ASC LIMIT $1;
+                """,
+                limit,
+            )
+            return [dict(row) for row in rows]
 
     async def complete_deal_payouts(
         self,
@@ -362,6 +426,8 @@ class Database:
                     """
                     UPDATE deals
                     SET status = 'completed',
+                        payout_state = 'completed',
+                        payout_error = NULL,
                         nft_payout_tx = $2,
                         ton_payout_tx = $3,
                         fee_payout_tx = $4,
@@ -599,21 +665,43 @@ class Database:
                 changed.extend(dict(r) for r in rows_return)
         return changed
 
+    async def claim_nft_refund(self, deal_code: str, seller_id: int) -> dict | None:
+        """Atomically claim a refund so concurrent requests cannot send the NFT twice."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                UPDATE deals SET status = 'refund_processing', updated_at = NOW()
+                WHERE deal_code = $1 AND seller_id = $2
+                  AND status IN ('nft_deposited', 'awaiting_nft_return')
+                RETURNING *;
+                """,
+                deal_code.upper(), seller_id,
+            )
+            return dict(row) if row else None
+
+    async def mark_refund_manual_review(self, deal_code: str, error: str) -> None:
+        """Do not make an ambiguous blockchain send retryable automatically."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE deals SET status = 'refund_review', payout_error = $2, updated_at = NOW()
+                WHERE deal_code = $1 AND status = 'refund_processing';
+                """,
+                deal_code.upper(), error[:1000],
+            )
+
     async def mark_nft_returned(self, deal_code: str, refund_tx: str) -> dict | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                UPDATE deals
-                SET status = 'refunded',
-                    refund_tx = $2,
-                    updated_at = NOW()
-                WHERE deal_code = $1
-                  AND status IN ('nft_deposited', 'awaiting_nft_return')
+                UPDATE deals SET status = 'refunded', refund_tx = $2, payout_error = NULL, updated_at = NOW()
+                WHERE deal_code = $1 AND status = 'refund_processing'
                 RETURNING *;
                 """,
-                deal_code.upper(),
-                refund_tx,
+                deal_code.upper(), refund_tx,
             )
             return dict(row) if row else None
 

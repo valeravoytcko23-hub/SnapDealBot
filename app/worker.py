@@ -114,8 +114,15 @@ async def process_blockchain_events() -> None:
                             f"🛡️ Оплата по сделке {deal_code} подтверждена. Выплата временно удерживается для ручной проверки гарантом."
                         )
                         continue
+                    claimed = await db.claim_chain_payout(deal_code)
+                    if not claimed:
+                        continue
+                    async def persist_payout_step(step: str, tx_hash: str) -> None:
+                        await db.record_chain_payout_step(deal_code, step, tx_hash)
                     try:
-                        nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(deal)
+                        nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(
+                            claimed, on_step=persist_payout_step
+                        )
                         completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
                         if completed:
                             await notify_deal_users(
@@ -124,8 +131,15 @@ async def process_blockchain_events() -> None:
                                 f"• NFT отправлен на кошелёк покупателя\n"
                                 f"• Выплата {completed['price_ton']} TON отправлена продавцу",
                             )
+                        else:
+                            await db.mark_chain_payout_manual_review(deal_code, "Blockchain payout completed but DB finalization failed")
                     except Exception as payout_exc:
                         logger.exception("Payout failed for deal %s: %s", deal_code, payout_exc)
+                        await db.mark_chain_payout_manual_review(deal_code, str(payout_exc))
+                        await notify_deal_users(
+                            deal,
+                            f"⚠️ Выплата по сделке {deal_code} не завершена автоматически и требует ручной сверки. Не отправляйте повторный платёж."
+                        )
 
 
 

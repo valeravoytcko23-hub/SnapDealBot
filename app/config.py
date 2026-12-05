@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     BOT_TOKEN: str = ""
     BOT_USERNAME: str = "SnapDealBot"
     WEBAPP_URL: str = "http://localhost:8000"
+    CORS_ALLOWED_ORIGINS: str = ""
 
     DATABASE_URL: str = ""
 
