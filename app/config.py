@@ -15,6 +15,8 @@ class Settings(BaseSettings):
     TON_NETWORK: str = "testnet"  # Safe default; switch only during the approved Mainnet release
     TONAPI_KEY: str = ""
     ESCROW_MNEMONIC: str = ""
+    # Public address shared with the API; private mnemonic stays in the worker.
+    ESCROW_ADDRESS: str = ""
     FEE_WALLET: str = ""
     WALLET_DEPOSIT_ADDRESS: str = ""
     WALLET_DEPOSIT_FEE_PERCENT: Decimal = Decimal("0.5")
