@@ -64,6 +64,7 @@ app.add_middleware(
 
 class WalletProofRequest(BaseModel):
     wallet_address: str = Field(..., min_length=10, max_length=128)
+    network: str = Field(..., min_length=1, max_length=32)
     payload: str = Field(..., min_length=20, max_length=256)
     timestamp: int = Field(..., gt=0)
     domain: dict
@@ -211,6 +212,9 @@ async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = D
     if not challenge:
         raise HTTPException(status_code=401, detail="Wallet proof challenge is missing, expired or already used")
     expected_domain = urlsplit(settings.WEBAPP_URL).netloc
+    expected_network = "-3" if settings.TON_NETWORK.lower() == "testnet" else "-239"
+    if payload.network != expected_network:
+        raise HTTPException(status_code=400, detail="TON wallet is connected to the wrong network")
     if challenge.get("domain") != expected_domain:
         raise HTTPException(status_code=401, detail="Wallet proof domain changed; request a new challenge")
     try:
