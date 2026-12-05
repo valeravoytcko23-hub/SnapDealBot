@@ -310,3 +310,7 @@ CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
     WHERE consumed_at IS NULL;
 
 ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
+
+ 
+-- Distinguish historically stored wallet addresses from cryptographically verified ownership.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFAULT FALSE;
