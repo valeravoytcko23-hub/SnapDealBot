@@ -147,6 +147,15 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \
              patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \
              patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(return_value=True)) as store, \
+             patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(return_value={
+                 "emulated": False,
+                 "transaction": {"success": True, "aborted": False},
+                 "children": [],
+             })), \
+             patch.object(worker.ton_service, "fetch_trace_finality", new=AsyncMock(return_value={
+                 "in_progress": False, "last_slice_id": 123,
+             })), \
+             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as trace_evidence, \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint, \
              patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit, \
              patch.object(worker.db, "mark_deal_paid", new=AsyncMock()) as mark_paid:
@@ -154,6 +163,7 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
 
         store.assert_awaited_once()
         self.assertIsNotNone(store.await_args.args[3])
+        trace_evidence.assert_awaited_once()
         checkpoint.assert_awaited_once_with(
             worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 12, "abcdef"
         )
