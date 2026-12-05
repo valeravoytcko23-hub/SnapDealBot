@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 -- Upgrade older installations once; avoid dropping/revalidating this constraint on every startup.
-DO $
+DO $$
 BEGIN
     IF NOT EXISTS (
         SELECT 1 FROM pg_constraint
@@ -147,7 +147,7 @@ BEGIN
     ) THEN
         ALTER TABLE wallet_withdrawals VALIDATE CONSTRAINT wallet_withdrawals_status_check;
     END IF;
-END $;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status ON wallet_withdrawals(status, created_at);
 
 CREATE TABLE IF NOT EXISTS wallet_ledger (
@@ -232,12 +232,6 @@ CREATE TABLE IF NOT EXISTS wallet_deposit_reviews (
 );
 CREATE INDEX IF NOT EXISTS idx_wallet_deposit_reviews_status
     ON wallet_deposit_reviews(status, created_at);
-
-ALTER TABLE wallet_withdrawals
-    DROP CONSTRAINT IF EXISTS wallet_withdrawals_status_check;
-ALTER TABLE wallet_withdrawals
-    ADD CONSTRAINT wallet_withdrawals_status_check
-    CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review'));
 
 ALTER TABLE deal_disputes
     ADD COLUMN IF NOT EXISTS previous_deal_status VARCHAR(32);
