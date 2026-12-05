@@ -200,10 +200,11 @@ async def process_wallet_payout_jobs() -> None:
 
 
 async def process_wallet_withdrawal_jobs() -> None:
+    # Convert abandoned in-flight attempts to manual review even if automation was disabled after restart.
+    await wallet_service.mark_stale_withdrawals_for_review()
     # Mainnet and testnet payouts are both opt-in. Approval alone never broadcasts funds.
     if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
-    await wallet_service.mark_stale_withdrawals_for_review()
     jobs = await wallet_service.list_approved_withdrawals(limit=10)
     for job in jobs:
         claimed = await wallet_service.claim_withdrawal(job["id"])
