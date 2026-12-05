@@ -829,6 +829,45 @@ class Database:
                 bool(is_finalized), reason,
             )
 
+    async def attach_nft_owner_evidence(
+        self, network: str, account: str, transaction_hash: str,
+        current_owner: str | None, verified: bool, reason: str
+    ) -> None:
+        """Persist current NFT ownership lookup; never change deal or wallet state."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ton_transaction_inbox
+                SET nft_current_owner=$4,
+                    nft_owner_verified=$5,
+                    nft_owner_review_reason=$6
+                WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                """,
+                network.lower(), account, transaction_hash.lower(),
+                current_owner, bool(verified), reason,
+            )
+
+    async def get_nft_candidates_needing_owner_refresh(
+        self, network: str, account: str, limit: int = 50
+    ) -> list[dict]:
+        """Return NFT notification candidates whose escrow ownership is unconfirmed."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT transaction_hash, decoded_candidate
+                FROM ton_transaction_inbox
+                WHERE network=$1 AND account=$2
+                  AND decoded_candidate->>'kind'='nft_ownership_assigned'
+                  AND nft_owner_verified=FALSE
+                ORDER BY transaction_lt ASC
+                LIMIT $3
+                """,
+                network.lower(), account, min(max(int(limit), 1), 200),
+            )
+            return [dict(row) for row in rows]
+
     async def get_ton_candidates_needing_trace_refresh(
         self, network: str, account: str, limit: int = 50
     ) -> list[dict]:
