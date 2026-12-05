@@ -521,6 +521,18 @@ async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
     return {"overview": await wallet_service.admin_overview()}
 
 
+@app.get("/api/admin/chain-payouts")
+async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"payouts": await db.list_chain_payouts_for_review(limit=200)}
+
+
+@app.get("/api/admin/nft-refunds")
+async def api_admin_nft_refunds(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"refunds": await db.list_refunds_for_review(limit=200)}
+
+
 @app.get("/api/admin/withdrawals")
 async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
