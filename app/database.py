@@ -1,5 +1,6 @@
 import json
 import pathlib
+import re
 import random
 import string
 from datetime import datetime, timedelta, timezone
@@ -867,6 +868,123 @@ class Database:
                 network.lower(), account, min(max(int(limit), 1), 200),
             )
             return [dict(row) for row in rows]
+
+    async def review_ton_candidate_deal_match(
+        self, network: str, account: str, transaction_hash: str
+    ) -> dict | None:
+        """Match chain evidence to a deal for review only; never transition a deal."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    SELECT decoded_candidate, trace_is_finalized, nft_owner_verified
+                    FROM ton_transaction_inbox
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    FOR UPDATE
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                )
+                if not row or not row["decoded_candidate"]:
+                    return None
+
+                candidate = row["decoded_candidate"]
+                if isinstance(candidate, str):
+                    candidate = json.loads(candidate)
+                if not isinstance(candidate, dict):
+                    status, deal_code, reason = "manual_review", None, "invalid_candidate_payload"
+                elif row["trace_is_finalized"] is not True:
+                    status, deal_code, reason = "pending", None, "trace_not_finalized"
+                else:
+                    kind = candidate.get("kind")
+                    if kind == "native_ton_transfer":
+                        code_match = re.search(
+                            r"\\bSD-[A-Z0-9]{6}\\b",
+                            str(candidate.get("comment") or ""),
+                            re.IGNORECASE,
+                        )
+                        deal_code = code_match.group(0).upper() if code_match else None
+                        if not deal_code:
+                            status, reason = "unmatched", "deal_code_missing_from_comment"
+                        else:
+                            deal = await conn.fetchrow(
+                                "SELECT * FROM deals WHERE deal_code=$1",
+                                deal_code,
+                            )
+                            if not deal:
+                                status, reason = "unmatched", "deal_not_found"
+                            elif deal["status"] != "nft_deposited":
+                                status, reason = "unmatched", "deal_not_awaiting_payment"
+                            else:
+                                try:
+                                    sender = Address(str(candidate.get("sender"))).to_str(False)
+                                    buyer = Address(str(deal["buyer_wallet"])).to_str(False)
+                                    recipient = Address(str(candidate.get("recipient"))).to_str(False)
+                                    escrow = Address(account).to_str(False)
+                                except Exception:
+                                    sender = buyer = recipient = escrow = ""
+                                try:
+                                    received_nano = Decimal(str(candidate.get("amount_nano")))
+                                    expected_nano = Decimal(str(deal["total_buyer_ton"])) * Decimal("1000000000")
+                                except Exception:
+                                    received_nano = expected_nano = Decimal("-1")
+                                if not sender or sender != buyer:
+                                    status, reason = "manual_review", "buyer_wallet_mismatch"
+                                elif not recipient or recipient != escrow:
+                                    status, reason = "manual_review", "escrow_recipient_mismatch"
+                                elif received_nano != expected_nano:
+                                    status, reason = "manual_review", "exact_amount_mismatch"
+                                else:
+                                    status, reason = "matched", "buyer_amount_and_deal_code_match"
+                    elif kind == "nft_ownership_assigned":
+                        deal_code = None
+                        if row["nft_owner_verified"] is not True:
+                            status, reason = "pending", "escrow_nft_ownership_unverified"
+                        else:
+                            try:
+                                nft_address = Address(str(candidate.get("nft_item_address"))).to_str(False)
+                                previous_owner = Address(str(candidate.get("previous_owner"))).to_str(False)
+                            except Exception:
+                                nft_address = previous_owner = ""
+                            deals = await conn.fetch(
+                                "SELECT * FROM deals WHERE status='awaiting_nft'"
+                            )
+                            matches = []
+                            for deal in deals:
+                                try:
+                                    deal_nft = Address(str(deal["nft_address"])).to_str(False)
+                                    seller = Address(str(deal["seller_wallet"])).to_str(False)
+                                except Exception:
+                                    continue
+                                if nft_address and previous_owner and deal_nft == nft_address and seller == previous_owner:
+                                    matches.append(deal)
+                            if len(matches) == 1:
+                                deal_code = matches[0]["deal_code"]
+                                status, reason = "matched", "nft_seller_and_item_match"
+                            elif len(matches) > 1:
+                                status, reason = "manual_review", "multiple_deals_match_nft_and_seller"
+                            else:
+                                status, reason = "unmatched", "no_awaiting_deal_matches_nft_and_seller"
+                    else:
+                        status, deal_code, reason = "unmatched", None, "unsupported_candidate_kind"
+
+                await conn.execute(
+                    """
+                    UPDATE ton_transaction_inbox
+                    SET matched_deal_code=$4,
+                        deal_match_status=$5,
+                        deal_match_reason=$6
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                    deal_code, status, reason,
+                )
+                return {
+                    "transaction_hash": transaction_hash.lower(),
+                    "matched_deal_code": deal_code,
+                    "deal_match_status": status,
+                    "deal_match_reason": reason,
+                }
 
     async def get_ton_candidates_needing_trace_refresh(
         self, network: str, account: str, limit: int = 50
