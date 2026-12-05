@@ -101,3 +101,23 @@ The current verifier validates HMAC and rejects future timestamps, with a fixed 
 - TonAPI Events API: https://docs.tonconsole.com/tonapi/rest-api/events/
 - Telegram Mini Apps init-data validation: https://core.telegram.org/bots/webapps
 
+
+
+## Remediation status (2026-12-05)
+
+- Chain payout finalization now requires the ordered persisted NFT, seller TON, and fee steps, and the final transaction references must match the database. Ambiguous or incomplete execution remains in manual review.
+- Mainnet chain-event state transitions are fail-closed by default through `MAINNET_CHAIN_EVENT_PROCESSING_ENABLED=false`. Do not enable this switch until raw canonical transaction/message verification replaces TonAPI presentation actions.
+- TonAPI event pagination support accepts a `before_lt` cursor, but durable catch-up/backfill and canonical transaction verification are not complete. High-level event actions remain unsuitable as the source of truth for payments.
+- PostgreSQL advisory locks now prevent multiple API replicas from concurrently running the blockchain watcher or Telegram poller.
+- `/health` now checks database connectivity before reporting readiness.
+- A separate Telegram-authenticated `/admin` page and protected, bounded user/deal/audit read APIs are available. Admin financial actions append audit records.
+- Render Blueprint commission defaults are aligned to the approved 0.5 TON minimum and the 300 TON / 7% upper tier.
+- CI checks application compile, pyflakes, both frontend JavaScript entry points, and unit tests.
+
+### Remaining release blockers
+
+1. Implement and independently test canonical TON transaction/message verification for incoming TON transfers and NFT transfers. Do not rely on TonAPI `actions` for financial state.
+2. Implement durable logical-time catch-up/backfill with replay-safe event processing and reconciliation; the current `before_lt` page support alone is not a completed cursor.
+3. Add integration tests against PostgreSQL for payout transitions, disputes, ledger invariants, and admin audit behavior.
+4. Implement least-privilege admin roles and the remaining user-management, broadcasts, PRO/VIP, referrals, and risk workflows.
+5. Complete testnet end-to-end testing and operational monitoring before any Mainnet custody or payout enablement.
