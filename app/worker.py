@@ -6,7 +6,7 @@ from app.config import settings
 from app.database import db
 from app.ton_service import (
     ton_service, addresses_equal, normalize_ton_address, NANO,
-    extract_native_ton_transfer_candidate,
+    extract_escrow_transaction_candidate,
 )
 from app.bot import notify_deal_users
 from app.wallet_service import wallet_service
@@ -32,7 +32,7 @@ async def ingest_low_level_ton_transactions() -> None:
     for transaction in transactions:
         tx_lt = int(transaction["lt"])
         tx_hash = str(transaction["hash"]).lower()
-        candidate = extract_native_ton_transfer_candidate(transaction, escrow_addr)
+        candidate = extract_escrow_transaction_candidate(transaction, escrow_addr)
         await db.store_ton_transaction_candidate(
             network, escrow_addr, transaction, candidate
         )
