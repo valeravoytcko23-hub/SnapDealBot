@@ -2,7 +2,7 @@ import unittest
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
-from app.ton_service import TonService
+from app.ton_service import TonService, validate_finalized_trace
 
 
 class FakeResponse:
@@ -545,6 +545,71 @@ class ReviewOnlyDealMatchingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["deal_match_status"], "pending")
         self.assertEqual(result["deal_match_reason"], "trace_not_finalized")
 
+
+
+class FinalizedTraceAndPayoutReceiptTests(unittest.IsolatedAsyncioTestCase):
+    def test_internal_message_is_resolved_by_matching_child_transaction(self):
+        trace = {
+            "emulated": False,
+            "transaction": {
+                "success": True, "aborted": False,
+                "out_msgs": [{"msg_type": "int_msg", "hash": "msg-1", "bounced": False}],
+            },
+            "children": [{
+                "emulated": False,
+                "transaction": {
+                    "success": True, "aborted": False,
+                    "in_msg": {"hash": "msg-1"},
+                    "out_msgs": [],
+                },
+                "children": [],
+            }],
+        }
+        self.assertEqual(validate_finalized_trace(trace), (True, "finalized"))
+
+    def test_unmatched_internal_message_is_not_finalized(self):
+        trace = {
+            "emulated": False,
+            "transaction": {
+                "success": True, "aborted": False,
+                "out_msgs": [{"msg_type": "int_msg", "hash": "msg-pending", "bounced": False}],
+            },
+            "children": [],
+        }
+        self.assertEqual(
+            validate_finalized_trace(trace),
+            (False, "trace_has_pending_internal_messages"),
+        )
+
+    async def test_payout_receipt_requires_exact_sender_amount_and_comment(self):
+        service = TonService()
+        destination = "0:" + "2" * 64
+        escrow = "0:" + "1" * 64
+        transaction = {
+            "success": True, "aborted": False, "transaction_type": "TransOrd",
+            "raw": "boc", "hash": "seller-receipt", "lt": 123,
+            "in_msg": {
+                "msg_type": "int_msg", "bounced": False,
+                "source": escrow, "destination": destination,
+                "op_code": "0x00000000", "value": "10000000000",
+                "decoded_body": {"text": "SnapDeal SD-ABC123 payout"},
+            },
+            "compute_phase": {"success": True},
+            "action_phase": {"success": True},
+        }
+        trace = {
+            "emulated": False,
+            "transaction": {"success": True, "aborted": False, "out_msgs": []},
+            "children": [],
+        }
+        with patch.object(service, "fetch_account_transactions", new=AsyncMock(return_value=[transaction])), \
+             patch.object(service, "fetch_trace", new=AsyncMock(return_value=trace)) as fetch_trace:
+            result = await service.verify_ton_transfer_received(
+                destination, Decimal("10"), "SnapDeal SD-ABC123 payout",
+                expected_sender=escrow, attempts=1,
+            )
+        self.assertEqual(result, "seller-receipt")
+        fetch_trace.assert_awaited_once_with("seller-receipt")
 
 if __name__ == "__main__":
     unittest.main()
