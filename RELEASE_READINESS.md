@@ -10,7 +10,7 @@
 - The web process no longer initializes the TON signing wallet; `ESCROW_MNEMONIC` is worker-only and the API reads the public `ESCROW_ADDRESS`.
 - TON wallet binding now requires a short-lived, single-use TON Connect proof with Ed25519 signature, domain and timestamp verification; deal creation/join rejects unverified wallet addresses.
 - A dedicated worker entrypoint owns Telegram polling and blockchain monitoring.
-- TON network defaults to Testnet; custody and payout automation default to disabled.
+- TON network defaults to Testnet; custody and payout automation default to disabled on Testnet and Mainnet, and workers require explicit opt-in before broadcasting.
 - Low-level account transactions are durably ingested into an evidence inbox with transaction hash / logical-time idempotency; only finalized and exactly matched evidence can advance deal state.
 - Native TON and TEP-62 NFT ownership notifications are decoded as candidates; wallet deposits and deal transitions are applied only after their separate database checks.
 - Trace validation follows TonAPI's documented structural finality conditions and rejects missing fields, emulation, failed transactions, and unresolved internal messages.
@@ -49,7 +49,7 @@ The API issues a random five-minute challenge tied to the authenticated Telegram
 
 - Finalized low-level TON inbox candidates are matched against the deal code, exact nanotons amount, registered buyer/seller wallet, NFT address and escrow account before the database state can advance.
 - NFT deposit and native TON payment evidence are applied in a single PostgreSQL transaction with transaction-hash idempotency.
-- Chain payouts are claimed atomically. Each returned transaction hash is persisted after its corresponding broadcast; interrupted in-flight payouts are quarantined to manual review after five minutes and are never blindly retried.
+- Chain payouts require explicit custody and payout opt-in on every network. The worker confirms the NFT is owned by the buyer before sending seller/fee TON; each returned transaction hash is persisted after its corresponding broadcast, and interrupted in-flight payouts are quarantined to manual review after five minutes rather than blindly retried.
 - Seller NFT refunds are queued by the API and broadcast only by the isolated worker. The worker checks escrow ownership before sending and checks seller ownership afterward. Uncertain outcomes go to manual review.
 - A dispute can pause a chain payout while it is still pending. A chain refund selected by an admin is deliberately left in manual review; the service does not pretend an off-chain ledger credit can reverse an irreversible on-chain payment.
 
