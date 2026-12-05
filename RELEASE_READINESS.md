@@ -8,6 +8,7 @@
 
 - The web process no longer starts Telegram polling or blockchain watcher jobs.
 - The web process no longer initializes the TON signing wallet; `ESCROW_MNEMONIC` is worker-only and the API reads the public `ESCROW_ADDRESS`.
+- TON wallet binding now requires a short-lived, single-use TON Connect proof with Ed25519 signature, domain and timestamp verification; deal creation/join rejects unverified wallet addresses.
 - A dedicated worker entrypoint owns Telegram polling and blockchain monitoring.
 - TON network defaults to Testnet; custody and payout automation default to disabled.
 - Low-level account transactions are durably ingested into a review-only inbox with transaction hash / logical-time idempotency.
@@ -37,3 +38,8 @@
 - Obtain an independent security review before enabling custody or Mainnet payouts.
 
 Until these gates pass, keep this branch separate from `main`. A green unit-test workflow is necessary but is not a production security audit.
+
+
+## TON Connect proof rollout gate
+
+The API issues a random five-minute challenge tied to the authenticated Telegram user. The Mini App requests `ton_proof` during the wallet connection, submits the signed proof, and the API checks the exact configured domain, timestamp, challenge, on-chain public key and Ed25519 signature before saving the wallet. A challenge is consumed atomically and cannot be replayed. Before enabling production wallet onboarding, validate the TonAPI account `public_key` response and complete real Testnet connect/disconnect/reconnect tests with supported wallet apps. Existing wallet addresses stored before this change are not retroactively proof-verified; affected users must reconnect and prove ownership.
