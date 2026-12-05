@@ -66,3 +66,8 @@ Provide a separate, authenticated operations workspace at `/admin`. The console 
 6. Add broadcast queue and delivery logs.
 7. Add operational dashboards, alerts and testnet end-to-end coverage.
 8. Keep the pull request in draft until CI and financial tests are verified. Do not deploy or merge without explicit approval.
+
+
+## Implementation note
+
+The initial separate `/admin` surface currently provides a protected operational overview, user/deal search, finance queues, disputes, and audit-log viewing. The full role model and advanced write workflows listed above remain staged work, not claimed as complete.
