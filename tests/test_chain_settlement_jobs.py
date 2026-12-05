@@ -232,6 +232,8 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.ton_service, "_escrow_address", "0:" + "7" * 64), \
              patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")) as send, \
              patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(return_value="recipient-hash")) as verify, \
+             patch.object(worker.wallet_service, "record_withdrawal_submission", new=AsyncMock()) as record, \
+             patch.object(worker.wallet_service, "record_withdrawal_submission", new=AsyncMock()) as record, \
              patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \
              patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
             await worker.process_wallet_withdrawal_jobs()
@@ -248,6 +250,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "SnapDeal withdrawal #42",
             expected_sender="0:" + "7" * 64,
         )
+        record.assert_awaited_once_with(42, "submitted-hash")
         paid.assert_awaited_once_with(42, None, "recipient-hash", from_worker=True)
         review.assert_not_awaited()
 
@@ -268,6 +271,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
             await worker.process_wallet_withdrawal_jobs()
 
+        record.assert_awaited_once_with(43, "submitted-hash")
         paid.assert_not_awaited()
         review.assert_awaited_once()
         self.assertEqual(review.await_args.args[0], 43)
