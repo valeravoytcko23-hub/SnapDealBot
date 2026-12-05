@@ -7,6 +7,38 @@ from app.config import Settings
 
 
 class FinancialConfigurationTests(unittest.TestCase):
+    def test_only_supported_ton_networks_are_allowed(self):
+        for network in ("", "devnet", "production"):
+            with self.subTest(network=network):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None, TON_NETWORK=network)
+
+    def test_legacy_high_level_event_decoder_is_forbidden_on_mainnet(self):
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, TON_NETWORK="mainnet", TON_HIGH_LEVEL_EVENTS_ENABLED=True)
+
+    def test_payout_automation_requires_custody_and_fee_wallet(self):
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, PAYOUT_AUTOMATION_ENABLED=True)
+        with self.assertRaises(ValidationError):
+            Settings(
+                _env_file=None,
+                PAYOUT_AUTOMATION_ENABLED=True,
+                WALLET_CUSTODY_ENABLED=True,
+                ESCROW_ADDRESS="EQ-test",
+            )
+        Settings(
+            _env_file=None,
+            PAYOUT_AUTOMATION_ENABLED=True,
+            WALLET_CUSTODY_ENABLED=True,
+            ESCROW_ADDRESS="EQ-test",
+            FEE_WALLET="EQ-fee",
+        )
+
+    def test_custody_requires_public_escrow_address(self):
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, WALLET_CUSTODY_ENABLED=True)
+
     def test_default_financial_configuration_is_valid(self):
         settings = Settings(_env_file=None)
         self.assertEqual(settings.WALLET_DEPOSIT_FEE_PERCENT, Decimal("0.5"))
