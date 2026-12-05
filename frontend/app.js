@@ -960,6 +960,40 @@ async function loadAdminPanel() {
       const value = document.createElement("strong"); value.textContent = v;
       item.append(label,value); overview.appendChild(item);
     });
+    const reconciliation = await api("/api/admin/finance/reconciliation");
+    const reconciliationEl = document.getElementById("admin-finance-reconciliation");
+    reconciliationEl.replaceChildren();
+    const rec = reconciliation.reconciliation;
+    const recStatus = document.createElement("strong");
+    recStatus.textContent = rec.status === "balanced" ? "Счета совпадают с ledger" : "Обнаружены расхождения — требуется проверка";
+    reconciliationEl.appendChild(recStatus);
+    const recSummary = document.createElement("p");
+    recSummary.textContent = `Доступно: ${rec.totals.available_ton} TON · Заблокировано: ${rec.totals.locked_ton} TON · Зависшие выводы: ${rec.stuck_operations.withdrawals} · Выплаты сделок: ${rec.stuck_operations.deal_payouts} · Возвраты NFT: ${rec.stuck_operations.nft_refunds}`;
+    reconciliationEl.appendChild(recSummary);
+    if (rec.platform) {
+      const platform = document.createElement("p");
+      platform.textContent = `Резерв платформы: ${rec.platform.balance_ton} TON · ledger: ${rec.platform.ledger_balance_ton} TON`;
+      reconciliationEl.appendChild(platform);
+    }
+    (rec.user_mismatches || []).forEach((m) => {
+      const line = document.createElement("p");
+      line.textContent = `User ${m.user_id}: available ${m.available_ton} / ledger ${m.ledger_available_ton}; locked ${m.locked_ton} / ledger ${m.ledger_locked_ton}`;
+      reconciliationEl.appendChild(line);
+    });
+
+    const audit = await api("/api/admin/audit-log");
+    const auditEl = document.getElementById("admin-audit-log");
+    auditEl.replaceChildren();
+    (audit.events || []).forEach((event) => {
+      const line = document.createElement("div");
+      line.className = "wallet-history-row";
+      const info = document.createElement("span");
+      info.textContent = `${new Date(event.created_at).toLocaleString()} · ${event.username || event.admin_user_id} · ${event.action} · ${event.target_type} #${event.target_id}`;
+      line.appendChild(info);
+      auditEl.appendChild(line);
+    });
+    if (!audit.events?.length) auditEl.textContent = "Записей пока нет.";
+
     const depositReviews = await api("/api/admin/deposit-reviews");
     const drEl = document.getElementById("admin-deposit-reviews"); drEl.replaceChildren();
     depositReviews.reviews.forEach((r) => {
