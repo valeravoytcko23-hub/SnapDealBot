@@ -1,4 +1,5 @@
 import unittest
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 from app.ton_service import TonService
