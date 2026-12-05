@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
     amount_ton NUMERIC(24,9) NOT NULL CHECK (amount_ton > 0),
     destination_wallet TEXT NOT NULL,
     status VARCHAR(24) NOT NULL DEFAULT 'pending_review'
-      CHECK (status IN ('pending_review','approved','paid','rejected','manual_review')),
+      CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review')),
     payout_tx TEXT UNIQUE,
     reviewed_by BIGINT REFERENCES users(id),
     review_note TEXT,
