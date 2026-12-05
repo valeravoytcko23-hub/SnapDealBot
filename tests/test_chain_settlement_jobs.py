@@ -222,6 +222,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         returned = {**deal, "status": "refunded"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
              patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)) as claim, \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
@@ -241,10 +242,22 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         finish.assert_awaited_once_with("SD-ABC123", "refund-hash")
         review.assert_not_awaited()
 
+    async def test_refund_requires_both_custody_and_payout_opt_in(self):
+        for custody, payout in ((False, False), (True, False), (False, True)):
+            with self.subTest(custody=custody, payout=payout), \
+                 patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", custody), \
+                 patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", payout), \
+                 patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
+                 patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
+                await worker.process_nft_refund_jobs()
+            jobs.assert_not_awaited()
+            send.assert_not_awaited()
+
     async def test_refund_with_unverified_ownership_goes_to_manual_review(self):
         deal = {"deal_code": "SD-ABC123", "nft_address": "nft", "seller_wallet": "seller"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
              patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)), \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=False)), \
