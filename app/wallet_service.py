@@ -428,11 +428,20 @@ class WalletService:
         pool = self._pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT w.*,u.username FROM wallet_withdrawals w JOIN users u ON u.id=w.user_id
-                   WHERE w.status IN ('pending_review','approved','processing','manual_review') ORDER BY w.created_at LIMIT $1""", limit
+                """SELECT w.*,u.username,COALESCE(a.approval_count,0) AS approval_count,
+                          COALESCE(a.approving_admin_ids,ARRAY[]::BIGINT[]) AS approving_admin_ids
+                   FROM wallet_withdrawals w JOIN users u ON u.id=w.user_id
+                   LEFT JOIN LATERAL (
+                       SELECT COUNT(*)::int AS approval_count,ARRAY_AGG(admin_user_id ORDER BY created_at,id) AS approving_admin_ids
+                       FROM wallet_withdrawal_approvals WHERE withdrawal_id=w.id
+                   ) a ON TRUE
+                   WHERE w.status IN ('pending_review','approved','processing','manual_review')
+                   ORDER BY w.created_at LIMIT $1""", limit
             )
             return [{"id":r["id"],"user_id":r["user_id"],"username":r["username"],"amount_ton":str(r["amount_ton"]),
-                     "destination_wallet":r["destination_wallet"],"status":r["status"],"created_at":r["created_at"].isoformat()} for r in rows]
+                     "destination_wallet":r["destination_wallet"],"status":r["status"],
+                     "approval_count":r["approval_count"],"approving_admin_ids":r["approving_admin_ids"],
+                     "created_at":r["created_at"].isoformat()} for r in rows]
 
     async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> dict:
         pool = self._pool()
