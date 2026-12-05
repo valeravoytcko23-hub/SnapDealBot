@@ -109,6 +109,12 @@ async def process_blockchain_events() -> None:
                     continue
 
                 deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton)
+                if not deal:
+                    # Wrong amount or an invalid deal state: retain the incoming transfer for review.
+                    try:
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or deal_code, sender or "", deposit_amount_ton)
+                    except Exception:
+                        logger.exception("Unmatched deal transfer requires reconciliation: %s", unique_tx_id)
                 if deal:
                     logger.info("Payment received for deal %s (%s TON)", deal_code, amount_ton)
                     await notify_deal_users(
@@ -117,7 +123,7 @@ async def process_blockchain_events() -> None:
                         f"Сделка: <code>{deal_code}</code>\n"
                         f"Запускаем автоматическую отправку NFT покупателю и TON продавцу...",
                     )
-                    if settings.TON_NETWORK.lower() != "testnet" and not settings.PAYOUT_AUTOMATION_ENABLED:
+                    if settings.TON_NETWORK.lower() != "testnet" and not (settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED):
                         logger.warning("Mainnet payout automation disabled for deal %s; funds remain on escrow for manual reconciliation", deal_code)
                         await notify_deal_users(
                             deal,
@@ -154,7 +160,7 @@ async def process_blockchain_events() -> None:
 
 
 async def process_wallet_payout_jobs() -> None:
-    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+    if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
     jobs = await db.list_wallet_payout_jobs(limit=20)
     for deal in jobs:
