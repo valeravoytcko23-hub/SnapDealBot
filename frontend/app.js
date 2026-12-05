@@ -51,6 +51,7 @@ async function prepareWalletProof() {
   if (walletProofChallengePromise) return walletProofChallengePromise;
   walletProofChallengePromise = (async () => {
     try {
+      tonConnectUI.setConnectRequestParameters({ state: "loading" });
       const result = await api("/api/wallet/proof/challenge", { method: "POST", body: "{}" });
       await tonConnectUI.setConnectRequestParameters({
         state: "ready",
@@ -60,7 +61,8 @@ async function prepareWalletProof() {
     } catch (error) {
       console.error("Unable to prepare TON wallet proof", error);
       walletProofChallengeReady = false;
-      await tonConnectUI.setConnectRequestParameters({ state: "loading" });
+      await tonConnectUI.setConnectRequestParameters(null);
+      showToast("Не удалось подготовить подтверждение TON-кошелька");
     }
   })();
   try {
