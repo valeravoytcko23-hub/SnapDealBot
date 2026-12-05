@@ -318,5 +318,22 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("submitted transaction hash: submitted-hash", review.await_args.args[1])
 
 
+    async def test_chain_payout_requires_explicit_opt_in_on_testnet(self):
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", False), \\
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", False):
+            self.assertFalse(worker.chain_payout_automation_enabled())
+
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", False):
+            self.assertFalse(worker.chain_payout_automation_enabled())
+
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True):
+            self.assertTrue(worker.chain_payout_automation_enabled())
+
+
 if __name__ == "__main__":
     unittest.main()
