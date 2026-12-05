@@ -121,11 +121,38 @@ class AdminDisputeResolution(BaseModel):
     resolution: str = Field(..., min_length=10, max_length=2000)
 
 
-def require_admin(tg_user: dict) -> int:
+def _admin_permissions(user_id: int) -> set[str]:
+    # Legacy ADMIN_TG_IDS remains a superadmin-only bootstrap path.
     allowed = {int(x.strip()) for x in settings.ADMIN_TG_IDS.split(",") if x.strip().isdigit()}
+    if user_id in allowed:
+        return {"*"}
+    try:
+        role_map = __import__("json").loads(settings.ADMIN_ROLE_MAP or "{}")
+    except (TypeError, ValueError):
+        logger.error("ADMIN_ROLE_MAP is invalid JSON; denying role-based admin access")
+        return set()
+    roles = role_map.get(str(user_id), [])
+    if isinstance(roles, str):
+        roles = [item.strip() for item in roles.split(",") if item.strip()]
+    if not isinstance(roles, list):
+        return set()
+    permissions = set()
+    role_permissions = {
+        "finance": {"finance", "read"},
+        "disputes": {"disputes", "read"},
+        "support": {"read"},
+        "operator": {"read"},
+    }
+    for role in roles:
+        permissions.update(role_permissions.get(str(role).strip().lower(), set()))
+    return permissions
+
+
+def require_admin(tg_user: dict, permission: str = "read") -> int:
     user_id = int(tg_user["id"])
-    if user_id not in allowed:
-        raise HTTPException(status_code=403, detail="Доступ только для администратора")
+    permissions = _admin_permissions(user_id)
+    if "*" not in permissions and permission not in permissions:
+        raise HTTPException(status_code=403, detail="Недостаточно прав администратора")
     return user_id
 
 
@@ -272,6 +299,17 @@ async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(ge
         nft_info = await ton_service.get_nft_info(nft_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    allowed_collections = {
+        normalize_ton_address(item.strip())
+        for item in settings.NFT_ALLOWED_COLLECTIONS.split(",") if item.strip()
+    }
+    collection_address = nft_info.get("collection_address")
+    if allowed_collections and (
+        not collection_address or normalize_ton_address(collection_address) not in allowed_collections
+    ):
+        raise HTTPException(status_code=403, detail="Коллекция NFT не входит в список разрешённых")
+    if settings.NFT_REQUIRE_VERIFIED and not nft_info.get("verified"):
+        raise HTTPException(status_code=403, detail="NFT не подтверждён как проверенный TONAPI актив")
     linked_wallet = await db.get_user_wallet(user_id)
     if not linked_wallet or not addresses_equal(linked_wallet, creator_wallet):
         raise HTTPException(status_code=403, detail="Сначала подтвердите владение TON-кошельком через TON Connect")
@@ -504,7 +542,7 @@ async def api_referrals(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.get("/api/admin/wallets/{user_id}/history")
 async def api_admin_wallet_history(user_id: int, tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"transactions": await wallet_service.history(user_id, limit=100)}
 
 
@@ -543,7 +581,7 @@ async def api_add_dispute_message(deal_code: str, payload: DisputeMessageRequest
 
 @app.get("/api/admin/finance/reconciliation")
 async def api_admin_finance_reconciliation(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"reconciliation": await wallet_service.finance_reconciliation()}
 
 
@@ -561,19 +599,19 @@ async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.get("/api/admin/withdrawals")
 async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"withdrawals": await wallet_service.admin_withdrawals()}
 
 
 @app.get("/api/admin/deposit-reviews")
 async def api_admin_deposit_reviews(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"reviews": await wallet_service.admin_deposit_reviews()}
 
 
 @app.post("/api/admin/deposit-reviews/{review_id}/credit")
 async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
         raise HTTPException(status_code=503, detail="Зачисление в mainnet отключено до проверки custody-настроек")
     try:
@@ -585,7 +623,7 @@ async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depend
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/approve")
 async def api_admin_approve_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
         await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
         return {"status": "approved"}
@@ -594,25 +632,25 @@ async def api_admin_approve_withdrawal(withdrawal_id: int, payload: AdminNoteReq
 
 @app.get("/api/admin/chain-payouts")
 async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"payouts": await db.list_chain_payouts_for_review()}
 
 @app.get("/api/admin/refunds")
 @app.get("/api/admin/nft-refunds")
 async def api_admin_refunds(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"refunds": await db.list_refunds_for_review(limit=200)}
 
 
 @app.get("/api/admin/disputes")
 async def api_admin_disputes(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "disputes")
     return {"disputes": await wallet_service.admin_disputes()}
 
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/reject")
 async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
         await wallet_service.reject_withdrawal(withdrawal_id, admin_id, payload.note)
         return {"status": "rejected"}
@@ -622,7 +660,7 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
 async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
         await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
         return {"status": "paid"}
@@ -633,13 +671,13 @@ async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidR
 
 @app.get("/api/admin/payouts")
 async def api_admin_wallet_payouts(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"payouts": await db.admin_wallet_payouts()}
 
 
 @app.post("/api/admin/payouts/{deal_code}/confirm-nft-sent")
 async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
         await db.admin_confirm_wallet_nft_sent(deal_code, payload.tx_hash, admin_id)
         return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
@@ -649,13 +687,13 @@ async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRe
 
 @app.get("/api/admin/disputes/{dispute_id}/messages")
 async def api_admin_dispute_messages(dispute_id: int, tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "disputes")
     return {"messages": await wallet_service.list_admin_dispute_messages(dispute_id)}
 
 
 @app.post("/api/admin/disputes/{dispute_id}/resolve")
 async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolution, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "disputes")
     try:
         await wallet_service.resolve_dispute(dispute_id, admin_id, payload.decision, payload.resolution)
         return {"status": "resolved", "decision": payload.decision}
