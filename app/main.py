@@ -219,6 +219,8 @@ async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = D
     if not challenge:
         raise HTTPException(status_code=401, detail="Wallet proof challenge is missing, expired or already used")
     expected_domain = urlsplit(settings.WEBAPP_URL).netloc
+    if challenge.get("domain") != expected_domain:
+        raise HTTPException(status_code=401, detail="Wallet proof domain changed; request a new challenge")
     try:
         verify_ton_connect_proof(
             address=address, payload=payload.payload, timestamp=payload.timestamp,
