@@ -12,7 +12,7 @@ This runbook is for an isolated **TON Testnet** rehearsal only. It does not auth
 - Start the API and the dedicated worker from the same Testnet environment. Do not run multiple workers; the advisory lock should reject a second worker.
 - Capture the deployed commit SHA, environment name (not secret values), wallet addresses, and start time in the test record.
 
-**Important:** Testnet chain-deal payout is enabled by the Testnet worker path and does not rely on the Mainnet custody flags as a safety barrier. The worker must therefore have only Testnet signing material.
+**Payout safety:** Testnet and Mainnet chain payouts both require `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. Keep both false during setup and ingestion checks. For the supervised Testnet payout rehearsal only, enable both flags on the isolated Testnet worker after verifying that it contains only a dedicated Testnet mnemonic, Testnet addresses, Testnet TONAPI key, and a disposable Testnet database. Never put Mainnet signing material in the Testnet environment.
 
 ## 2. Happy-path: two-wallet chain deal
 
