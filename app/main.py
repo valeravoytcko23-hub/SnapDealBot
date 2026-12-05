@@ -131,6 +131,8 @@ def _admin_permissions(user_id: int) -> set[str]:
     except (TypeError, ValueError):
         logger.error("ADMIN_ROLE_MAP is invalid JSON; denying role-based admin access")
         return set()
+    if not isinstance(role_map, dict):
+        return set()
     roles = role_map.get(str(user_id), [])
     if isinstance(roles, str):
         roles = [item.strip() for item in roles.split(",") if item.strip()]
