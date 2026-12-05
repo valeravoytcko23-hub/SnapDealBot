@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: snapdeal-escrow
+    name: SnapDealBot
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
