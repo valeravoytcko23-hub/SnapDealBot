@@ -16,3 +16,10 @@ The API service and background consumers are intentionally separate:
 5. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` until the separate Mainnet release checklist is completed.
 
 This change does not switch any live service to Mainnet and does not enable payouts.
+
+
+## TON event ingestion checkpoint
+
+The worker now uses TONAPI account-event pagination by logical time (`after_lt`, ascending order) after its first bootstrap page. Each fully handled event is recorded in `ton_processed_events` and advances `ton_event_checkpoints` in one Postgres transaction. If an event handler raises, the cursor is not advanced and the next worker iteration retries it. Events still marked `in_progress` stop the page so the scanner does not skip an unfinished trace.
+
+Important limitation: the current payment/NFT business decoder still consumes TONAPI's high-level `actions`. TONAPI documents these actions as best-effort UI abstractions that may change and explicitly advises against using them for protocol-critical logic. This checkpoint improves restart recovery and bounded pagination, but it does **not** make payment recognition production-safe. Before Mainnet funds are accepted, replace the action decoder with low-level transaction/message parsing and trace finalization checks, then test replay and reconciliation against controlled Testnet transactions.
