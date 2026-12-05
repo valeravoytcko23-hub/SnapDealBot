@@ -104,6 +104,10 @@ class DisputeRequest(BaseModel):
     reason: str = Field(..., min_length=10, max_length=2000)
 
 
+class DisputeMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
 class AdminNoteRequest(BaseModel):
     note: str = Field(default="", max_length=500)
 
@@ -515,6 +519,28 @@ async def api_open_dispute(deal_code: str, payload: DisputeRequest, tg_user: dic
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/deals/{deal_code}/dispute/messages")
+async def api_list_dispute_messages(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
+    try:
+        messages = await wallet_service.list_dispute_messages(deal_code, int(tg_user["id"]))
+        return {"messages": messages}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/deals/{deal_code}/dispute/messages")
+async def api_add_dispute_message(deal_code: str, payload: DisputeMessageRequest, tg_user: dict = Depends(get_current_tg_user)):
+    try:
+        message = await wallet_service.add_dispute_message(deal_code, int(tg_user["id"]), payload.message)
+        return {"message": message}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 @app.get("/api/admin/overview")
 async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
@@ -607,6 +633,12 @@ async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRe
         return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/admin/disputes/{dispute_id}/messages")
+async def api_admin_dispute_messages(dispute_id: int, tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"messages": await wallet_service.list_admin_dispute_messages(dispute_id)}
 
 
 @app.post("/api/admin/disputes/{dispute_id}/resolve")
