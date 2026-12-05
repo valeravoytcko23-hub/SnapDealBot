@@ -595,6 +595,21 @@ class Database:
             )
             return dict(row) if row else None
 
+    async def record_wallet_nft_submission(self, deal_code: str, tx_hash: str) -> None:
+        """Persist the broadcast identifier before any follow-up chain verification."""
+        if not tx_hash or len(tx_hash.strip()) < 16:
+            raise ValueError("Invalid TON NFT payout transaction hash")
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE deals SET nft_payout_tx=$2,updated_at=NOW()
+                   WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
+                     AND payout_state='nft_sending' AND nft_payout_tx IS NULL""",
+                deal_code.upper(), tx_hash.strip(),
+            )
+            if not result.endswith(" 1"):
+                raise ValueError("Wallet NFT payout is no longer sending or already has a submission hash")
+
     async def mark_wallet_payout_manual_review(self, deal_code: str, error: str) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -693,7 +708,7 @@ class Database:
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """SELECT deal_code,buyer_id,seller_id,nft_address,buyer_wallet,price_ton,total_buyer_ton,
-                          payout_state,payout_error,updated_at
+                          nft_payout_tx,payout_state,payout_error,updated_at
                    FROM deals WHERE payment_source='wallet' AND status='paid'
                      AND payout_state IN ('nft_sending','manual_review')
                    ORDER BY updated_at LIMIT $1""", limit
@@ -702,7 +717,7 @@ class Database:
                 "deal_code":r["deal_code"],"buyer_id":r["buyer_id"],"seller_id":r["seller_id"],
                 "nft_address":r["nft_address"],"buyer_wallet":r["buyer_wallet"],
                 "price_ton":str(r["price_ton"]),"total_buyer_ton":str(r["total_buyer_ton"]),
-                "payout_state":r["payout_state"],"payout_error":r["payout_error"],
+                "nft_payout_tx":r["nft_payout_tx"],"payout_state":r["payout_state"],"payout_error":r["payout_error"],
                 "updated_at":r["updated_at"].isoformat()
             } for r in rows]
 
