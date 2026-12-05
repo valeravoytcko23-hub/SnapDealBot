@@ -34,7 +34,6 @@ class Settings(BaseSettings):
 
     @field_validator(
         "WALLET_DEPOSIT_FEE_PERCENT",
-        "WALLET_REFERRAL_REWARD_PERCENT",
         "VIP_SILVER_DISCOUNT_PERCENT",
         "VIP_GOLD_DISCOUNT_PERCENT",
         "VIP_PLATINUM_DISCOUNT_PERCENT",
@@ -42,7 +41,16 @@ class Settings(BaseSettings):
     @classmethod
     def validate_wallet_percentages(cls, value: Decimal) -> Decimal:
         if not Decimal("0") <= value <= Decimal("100"):
-            raise ValueError("Wallet fee, referral and VIP percentages must be between 0 and 100")
+            raise ValueError("Wallet fee and VIP percentages must be between 0 and 100")
+        return value
+
+    @field_validator("WALLET_REFERRAL_REWARD_PERCENT")
+    @classmethod
+    def validate_referral_reward_percent(cls, value: Decimal) -> Decimal:
+        # A completed deal can reward both buyer and seller referrals.
+        # Cap each reward at 50% so combined rewards cannot exceed the deal fee.
+        if not Decimal("0") <= value <= Decimal("50"):
+            raise ValueError("WALLET_REFERRAL_REWARD_PERCENT must be between 0 and 50")
         return value
 
     @field_validator("COMMISSION_PERCENT")
