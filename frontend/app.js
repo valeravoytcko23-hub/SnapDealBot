@@ -486,6 +486,9 @@ function renderTimer(expiresIso) {
 async function openDealRoom(dealCode) {
   const requestId = ++state.dealRequestId;
   if (state.timerInterval) clearInterval(state.timerInterval);
+  if (state.chatPollInterval) clearInterval(state.chatPollInterval);
+  state.timerInterval = null;
+  state.chatPollInterval = null;
   try {
     const data = await api(`/api/deals/${encodeURIComponent(dealCode)}`);
     if (requestId !== state.dealRequestId) return;
