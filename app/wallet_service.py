@@ -6,6 +6,20 @@ from app.config import settings
 NINE = Decimal("0.000000001")
 
 
+def deposit_amount_matches(received: Decimal, expected: Decimal | None) -> bool:
+    if expected is None:
+        return False
+    return Decimal(received).quantize(NINE, rounding=ROUND_DOWN) == Decimal(expected).quantize(NINE, rounding=ROUND_DOWN)
+
+
+def calculate_deposit_credit(gross: Decimal, fee_percent: Decimal) -> tuple[Decimal, Decimal]:
+    gross = Decimal(gross).quantize(NINE, rounding=ROUND_DOWN)
+    if gross <= 0:
+        raise ValueError("Сумма пополнения должна быть положительной")
+    fee = (gross * Decimal(fee_percent) / Decimal("100")).quantize(NINE, rounding=ROUND_DOWN)
+    return fee, gross - fee
+
+
 class WalletService:
     def __init__(self):
         self.pool = None
@@ -81,7 +95,7 @@ class WalletService:
                     )
                     return {"status": "manual_review", "reason": "expired_or_used"}
                 expected = intent["expected_ton"]
-                if expected is None or gross != Decimal(str(expected)):
+                if not deposit_amount_matches(gross, Decimal(str(expected)) if expected is not None else None):
                     await conn.execute(
                         "UPDATE wallet_deposit_intents SET status='under_review' WHERE id=$1",
                         intent["id"],
@@ -94,8 +108,7 @@ class WalletService:
                     )
                     return {"status": "manual_review", "reason": "amount_mismatch"}
                 user_id = intent["user_id"]
-                fee = (gross * settings.WALLET_DEPOSIT_FEE_PERCENT / Decimal("100")).quantize(NINE, rounding=ROUND_DOWN)
-                credited = gross - fee
+                fee, credited = calculate_deposit_credit(gross, settings.WALLET_DEPOSIT_FEE_PERCENT)
                 await conn.execute(
                     "INSERT INTO wallet_deposits(user_id,intent_id,chain_tx_id,sender_wallet,gross_ton,fee_ton,credited_ton) VALUES($1,$2,$3,$4,$5,$6,$7)",
                     user_id, intent["id"], tx_id, sender, gross, fee, credited,
@@ -149,8 +162,7 @@ class WalletService:
                 if await conn.fetchval("SELECT 1 FROM wallet_deposits WHERE chain_tx_id=$1", review["chain_tx_id"]):
                     raise ValueError("Этот перевод уже зачислен")
                 gross = Decimal(str(review["received_ton"]))
-                fee = (gross * settings.WALLET_DEPOSIT_FEE_PERCENT / Decimal("100")).quantize(NINE, rounding=ROUND_DOWN)
-                credited = gross - fee
+                fee, credited = calculate_deposit_credit(gross, settings.WALLET_DEPOSIT_FEE_PERCENT)
                 user_id = intent["user_id"]
                 await conn.execute(
                     """INSERT INTO wallet_deposits(user_id,intent_id,chain_tx_id,sender_wallet,gross_ton,fee_ton,credited_ton)
