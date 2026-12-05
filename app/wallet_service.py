@@ -406,8 +406,8 @@ class WalletService:
         async with pool.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow("SELECT * FROM wallet_withdrawals WHERE id=$1 FOR UPDATE", withdrawal_id)
-                if not row or row["status"] not in ("pending_review", "approved"):
-                    raise ValueError("Заявка не найдена или уже обрабатывается/выплачена")
+                if not row or row["status"] != "pending_review":
+                    raise ValueError("Заявка не найдена или уже обработана")
                 await conn.execute("UPDATE wallet_withdrawals SET status='rejected',reviewed_by=$2,review_note=$3,updated_at=NOW() WHERE id=$1", withdrawal_id, admin_id, note[:500])
                 await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", row["user_id"], row["amount_ton"])
                 await conn.execute(
