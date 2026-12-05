@@ -32,8 +32,15 @@ class Settings(BaseSettings):
     PAYOUT_AUTOMATION_ENABLED: bool = False
     TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
 
+    @field_validator("WALLET_DEPOSIT_FEE_PERCENT")
+    @classmethod
+    def validate_wallet_deposit_fee_percent(cls, value: Decimal) -> Decimal:
+        # A 100% fee would accept deposits while crediting the user zero TON.
+        if not Decimal("0") <= value < Decimal("100"):
+            raise ValueError("WALLET_DEPOSIT_FEE_PERCENT must be at least 0 and below 100")
+        return value
+
     @field_validator(
-        "WALLET_DEPOSIT_FEE_PERCENT",
         "VIP_SILVER_DISCOUNT_PERCENT",
         "VIP_GOLD_DISCOUNT_PERCENT",
         "VIP_PLATINUM_DISCOUNT_PERCENT",
