@@ -314,3 +314,9 @@ ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
  
 -- Distinguish historically stored wallet addresses from cryptographically verified ownership.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+
+-- Fast worker polling for queued NFT refunds.
+CREATE INDEX IF NOT EXISTS idx_deals_refund_queue
+    ON deals(updated_at)
+    WHERE status='refund_requested';
