@@ -399,8 +399,8 @@ document.getElementById("btn-refresh-deal").addEventListener("click", async () =
   const button = document.getElementById("btn-refresh-deal");
   button.disabled = true;
   try {
-    await openDealRoom(state.currentDeal.deal_code);
-    showToast("Статус сделки обновлён");
+    const refreshed = await openDealRoom(state.currentDeal.deal_code);
+    if (refreshed) showToast("Статус сделки обновлён");
   } finally {
     button.disabled = false;
   }
@@ -656,8 +656,10 @@ async function openDealRoom(dealCode) {
       div.textContent = `${m.sender_role === "ai" ? "🤖 ИИ: " : ""}${m.message}`;
       chatBox.appendChild(div);
     });
+    return true;
   } catch (e) {
     showToast(e.message);
+    return false;
   }
 }
 
