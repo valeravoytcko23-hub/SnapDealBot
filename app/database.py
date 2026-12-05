@@ -899,7 +899,7 @@ class Database:
                     kind = candidate.get("kind")
                     if kind == "native_ton_transfer":
                         code_match = re.search(
-                            r"\\bSD-[A-Z0-9]{6}\\b",
+                            r"\bSD-[A-Z0-9]{6}\b",
                             str(candidate.get("comment") or ""),
                             re.IGNORECASE,
                         )
