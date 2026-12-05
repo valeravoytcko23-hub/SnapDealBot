@@ -36,3 +36,38 @@
 - NFT refunds are claimed atomically. If a chain request has an uncertain outcome, the deal is locked for manual reconciliation rather than risking a duplicate NFT transfer.
 - Never put `ESCROW_MNEMONIC` in source control or logs. Keep mainnet custody and payout automation disabled until wallet custody, testnet flows, and operational recovery have been independently verified.
 - AI output is advisory only and is schema-validated; chain state remains authoritative.
+
+
+## Wallet financial controls and rollout
+
+The internal wallet is an accounting ledger backed by PostgreSQL. It is not a custodial wallet on its own: TON held in the escrow wallet must always reconcile with user available balances, locked balances, platform reserve, and pending payouts.
+
+### Deposits
+- A deposit intent is bound to the exact TON amount and a unique `SDW-...` comment; it expires after two hours.
+- Only a successful incoming TON transfer to the escrow wallet with the matching comment and exact nanoton amount is credited automatically.
+- Wrong amounts, expired/used comments, unknown comments, and transfers without a valid intent are persisted in `wallet_deposit_reviews` and shown to admins. They are never silently credited.
+- Admins can credit a reviewed transfer only when it is linked to a known user intent. Unknown comments must be identified/refunded operationally; the app will not guess the owner.
+- The deposit fee is applied to the gross amount; the net amount is written to both the account and immutable ledger.
+
+### Withdrawals
+- A request reserves the amount in the user's locked balance.
+- An admin must approve the request. Rejection releases the reservation.
+- Automatic TON transfer runs only when both `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. The defaults are false.
+- A transfer that fails or is interrupted after broadcast moves to `manual_review`; the worker never retries an ambiguous transfer automatically. An admin must check TON Explorer and reconcile the transaction hash.
+- Never mark a withdrawal paid until the destination, amount, and transaction are confirmed on-chain.
+
+### Disputes
+- Admin decisions are explicit: continue the deal or return the NFT to the seller.
+- For a paid internal-wallet deal whose NFT payout has not started, returning to the seller atomically releases the buyer's locked balance and writes a compensating ledger entry. The seller then initiates the existing NFT return flow.
+- Chain-paid deals and deals with an in-flight/uncertain NFT transfer are not eligible for automatic wallet reversal; they remain on the existing manual chain-reconciliation path.
+
+### VIP and referrals
+- VIP is derived from completed deal count or completed TON volume: Silver (3 deals / 50 TON), Gold (10 / 250 TON), Platinum (25 / 1,000 TON).
+- VIP commission discounts are configured by `VIP_SILVER_DISCOUNT_PERCENT`, `VIP_GOLD_DISCOUNT_PERCENT`, and `VIP_PLATINUM_DISCOUNT_PERCENT`.
+- Referral rewards are credited from completed internal-wallet deal commissions and recorded in the wallet ledger.
+
+### Safe rollout
+1. Keep both custody and payout automation flags false in production until wallet ownership, key custody, and accounting reconciliation have been reviewed.
+2. Use a dedicated TON Testnet wallet and Testnet TONAPI key. Verify exact deposits, wrong-amount review, duplicate event handling, withdrawal approval/rejection, a successful payout, and worker restart during a payout.
+3. Verify that every ledger delta reconciles to `wallet_accounts` and platform ledger totals.
+4. Only then consider enabling real deposits and withdrawals. Enabling mainnet flags is an operator decision and is not performed by this deployment.
