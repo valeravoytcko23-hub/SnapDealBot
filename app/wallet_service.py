@@ -2,6 +2,7 @@ import secrets
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from app.config import settings
+from app.ton_service import normalize_ton_address
 
 NINE = Decimal("0.000000001")
 
@@ -269,12 +270,11 @@ class WalletService:
             } for r in rows]
 
     async def request_withdrawal(self, user_id: int, amount: Decimal, destination: str) -> dict:
-        pool = self._pool()
         amount = Decimal(amount).quantize(NINE, rounding=ROUND_DOWN)
         if amount <= 0 or amount < settings.WALLET_MIN_WITHDRAW_TON:
             raise ValueError(f"Минимальный вывод: {settings.WALLET_MIN_WITHDRAW_TON} TON")
-        if not destination or len(destination) > 128:
-            raise ValueError("Укажите корректный TON-адрес")
+        destination = normalize_ton_address(destination)
+        pool = self._pool()
         async with pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute("INSERT INTO wallet_accounts(user_id) VALUES($1) ON CONFLICT DO NOTHING", user_id)
