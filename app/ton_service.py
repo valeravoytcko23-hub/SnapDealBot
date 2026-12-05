@@ -218,7 +218,7 @@ def validate_finalized_trace(trace: dict) -> tuple[bool, str]:
                 if message.get("bounced") is True:
                     return "trace_contains_bounced_internal_message"
                 msg_hash = message.get("hash") or message.get("hash_norm")
-                if not msg_hash or str(msg_hash).lower() not in child_inbound_hashes:
+                if not msg_hash or normalize_ton_hash(msg_hash) not in child_inbound_hashes:
                     return "trace_has_pending_internal_messages"
 
         for child in children:
