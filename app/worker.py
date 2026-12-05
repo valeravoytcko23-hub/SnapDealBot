@@ -392,7 +392,7 @@ async def process_chain_payout_jobs() -> None:
 
 async def process_nft_refund_jobs() -> None:
     """Broadcast queued NFT returns from the isolated worker, never from HTTP."""
-    if not settings.WALLET_CUSTODY_ENABLED:
+    if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
     jobs = await db.list_pending_nft_refunds(limit=20)
     for job in jobs:
