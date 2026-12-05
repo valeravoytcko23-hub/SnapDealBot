@@ -40,7 +40,7 @@ async def verify_nft_candidate_owner(
     network: str, account: str, transaction_hash: str,
     nft_address: str, escrow_address: str
 ) -> None:
-    """Check current indexed NFT owner and persist evidence without deal side effects."""
+    """Check current NFT ownership and apply settlement only after all evidence is verified."""
     try:
         info = await ton_service.get_nft_info(nft_address)
         current_owner = info.get("owner_address")
@@ -322,6 +322,7 @@ async def process_blockchain_events() -> None:
 
 async def process_chain_payout_jobs() -> None:
     """Process only pending chain payouts; ambiguous sends remain manual-review-only."""
+    await db.mark_stale_chain_payouts_for_review(stale_minutes=5)
     if settings.TON_NETWORK.lower() != "testnet" and not (
         settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED
     ):
