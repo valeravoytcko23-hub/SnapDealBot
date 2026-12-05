@@ -284,3 +284,11 @@ ALTER TABLE ton_transaction_inbox
     ADD COLUMN IF NOT EXISTS nft_current_owner TEXT,
     ADD COLUMN IF NOT EXISTS nft_owner_verified BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS nft_owner_review_reason TEXT;
+
+
+ALTER TABLE ton_transaction_inbox
+    ADD COLUMN IF NOT EXISTS matched_deal_code VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS deal_match_status VARCHAR(24),
+    ADD COLUMN IF NOT EXISTS deal_match_reason TEXT;
+CREATE INDEX IF NOT EXISTS idx_ton_inbox_deal_match
+    ON ton_transaction_inbox(network, account, deal_match_status, transaction_lt);
