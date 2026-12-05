@@ -183,7 +183,7 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
     async def test_ingestion_preserves_case_sensitive_base64_transaction_hash(self):
         from app import worker
 
-        transaction = {"hash": "AbCdEf0123456789+/==", "lt": "14"}
+        transaction = {"hash": "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=", "lt": "14"}
         trace = {
             "emulated": False,
             "transaction": {"success": True, "aborted": False, "out_msgs": []},
@@ -201,11 +201,11 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
             await worker.ingest_low_level_ton_transactions()
 
-        fetch_trace.assert_awaited_once_with("AbCdEf0123456789+/==")
-        self.assertEqual(attach.await_args.args[2], "AbCdEf0123456789+/==")
+        fetch_trace.assert_awaited_once_with("mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=")
+        self.assertEqual(attach.await_args.args[2], "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=")
         checkpoint.assert_awaited_once_with(
             worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64,
-            14, "AbCdEf0123456789+/==",
+            14, "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=",
         )
 
 
@@ -330,7 +330,7 @@ class TonHashNormalizationTests(unittest.TestCase):
         self.assertEqual(normalize_ton_hash(None), "")
 
     def test_base64_message_hash_linkage_is_case_sensitive(self):
-        message_hash = "AbCdEf0123456789+/=="
+        message_hash = "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg="
         trace = {
             "emulated": False,
             "transaction": {
