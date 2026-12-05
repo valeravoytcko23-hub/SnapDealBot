@@ -53,16 +53,13 @@ A second low-level decoder recognizes the TEP-62 `ownership_assigned` notificati
 
 ## Trace finality evidence
 
-For every decoded TON or NFT candidate, the worker fetches the low-level trace (`GET /v2/traces/{transaction_hash}`) and event lifecycle metadata (`GET /v2/events/{transaction_hash}`). It reads only `in_progress` and `last_slice_id` from the event response and never uses high-level actions for financial decisions. A recursive validator requires a non-emulated trace, `in_progress=false`, a non-null finalization slice ID, and every transaction in the trace to report `success=true` and `aborted=false`.
+For every decoded TON or NFT candidate, the worker fetches the low-level trace (GET /v2/traces/{transaction_hash}). It does not use high-level event Actions or event lifecycle metadata to make financial decisions. The validator follows TonAPI's documented structural finality rule: the trace and every child trace must be non-emulated; every transaction must be successful and not aborted; every transaction must expose its outgoing-message list; no outgoing message may be an internal message; and every child trace must recursively satisfy the same conditions. Missing fields fail closed.
 
-The complete trace and lifecycle metadata are stored alongside the raw transaction. This is evidence for later review, not automatic deal approval. Missing provider data, an emulated trace, a failed child, or an unfinished trace must remain unfinalized. Current NFT ownership and exact deal binding still require independent checks.
+The complete trace and the validator's method/result are stored alongside the raw transaction. This is evidence for later review, not automatic deal approval. Current NFT ownership and exact deal binding still require independent checks.
 
+Unresolved traces (including provider lookup failures, incomplete trace structures, and traces with pending internal messages) are rechecked on subsequent worker iterations, up to 50 per cycle. Failed transactions remain unfinalized for manual review rather than being treated as successful.
 
-Unfinalized candidate traces are rechecked on subsequent worker iterations (up to 50 per cycle). This prevents a trace that was still in progress at first observation from remaining permanently stale. Failed-child traces remain in manual review rather than being repeatedly treated as pending finalization.
-
-
-If the trace API is temporarily unavailable after the raw transaction has been durably stored, the worker records a `trace_lookup_error` review reason and advances the ingestion cursor. The unresolved candidate is retried from the inbox on later worker cycles, so one provider error does not block ingestion of later account transactions. It remains ineligible for financial approval while trace evidence is missing.
-
+If the trace API is temporarily unavailable after the raw transaction has been durably stored, the worker records trace_lookup_error and advances the ingestion cursor. The unresolved candidate is retried from the inbox on later worker cycles, so one provider error does not block ingestion of later account transactions. It remains ineligible for financial approval while trace evidence is missing.
 
 ## Independent NFT owner verification
 
