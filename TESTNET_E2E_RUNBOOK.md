@@ -1,6 +1,6 @@
 # TON Testnet end-to-end release runbook
 
-This runbook is for an isolated **TON Testnet** rehearsal only. It does not authorize Mainnet custody or payouts. The chain worker can automatically execute a chain-paid deal on Testnet, so never point it at a Mainnet mnemonic, address, API endpoint, or funded wallet.
+This runbook is for an isolated **TON Testnet** rehearsal only. It does not authorize Mainnet custody or payouts. The chain worker can automatically execute a chain-paid deal on Testnet only when both `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`; never point it at a Mainnet mnemonic, address, API endpoint, or funded wallet.
 
 ## 1. Isolation and preflight
 
