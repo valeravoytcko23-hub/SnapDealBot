@@ -16,6 +16,11 @@ logger = logging.getLogger("snapdeal.worker")
 DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
+def chain_payout_automation_enabled() -> bool:
+    """Require explicit custody and payout opt-in on Testnet and Mainnet alike."""
+    return settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED
+
+
 async def apply_finalized_candidate(network: str, account: str, transaction_hash: str) -> None:
     evidence = await db.get_finalized_ton_candidate(network, account, transaction_hash)
     if not evidence or evidence.get("trace_is_finalized") is not True:
@@ -303,8 +308,8 @@ async def process_blockchain_events() -> None:
                         f"Сделка: <code>{deal_code}</code>\n"
                         f"Запускаем автоматическую отправку NFT покупателю и TON продавцу...",
                     )
-                    if settings.TON_NETWORK.lower() != "testnet" and not (settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED):
-                        logger.warning("Mainnet payout automation disabled for deal %s; funds remain on escrow for manual reconciliation", deal_code)
+                    if not chain_payout_automation_enabled():
+                        logger.warning("Chain payout automation disabled for deal %s; funds remain on escrow for manual reconciliation", deal_code)
                         await notify_deal_users(
                             deal,
                             f"🛡️ Оплата по сделке {deal_code} подтверждена. Выплата временно удерживается для ручной проверки гарантом."
@@ -347,7 +352,7 @@ async def process_blockchain_events() -> None:
 async def process_chain_payout_jobs() -> None:
     """Process only pending chain payouts; ambiguous sends remain manual-review-only."""
     await db.mark_stale_chain_payouts_for_review(stale_minutes=5)
-    if not (settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED):
+    if not chain_payout_automation_enabled():
         return
     jobs = await db.list_chain_payouts_for_review(limit=30)
     for job in jobs:
