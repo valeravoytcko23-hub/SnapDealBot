@@ -131,6 +131,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "nft_address": "nft",
             "price_ton": "10",
             "fee_ton": "0.5",
+            "payout_state": "pending",
         }
         async def submit_then_fail_fee(claimed, on_step):
             await on_step("nft", "nft-submitted")
