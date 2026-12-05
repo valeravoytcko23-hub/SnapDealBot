@@ -437,13 +437,20 @@ class WalletService:
     async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> None:
         pool = self._pool()
         async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,review_note=$3,updated_at=NOW()
-                   WHERE id=$1 AND status='pending_review' RETURNING id""",
-                withdrawal_id, admin_id, note[:500],
-            )
-            if not row:
-                raise ValueError("Заявка не найдена или уже обработана")
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,review_note=$3,updated_at=NOW()
+                       WHERE id=$1 AND status='pending_review' RETURNING id,amount_ton,destination_wallet""",
+                    withdrawal_id, admin_id, note[:500],
+                )
+                if not row:
+                    raise ValueError("Заявка не найдена или уже обработана")
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'approve_withdrawal','withdrawal',$2,
+                              jsonb_build_object('amount_ton',$3::text,'destination_wallet',$4::text,'note',$5::text))""",
+                    admin_id, str(withdrawal_id), str(row["amount_ton"]), row["destination_wallet"], note[:500],
+                )
 
     async def list_approved_withdrawals(self, limit: int = 20) -> list[dict]:
         pool = self._pool()
@@ -497,6 +504,11 @@ class WalletService:
                     """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id)
                        VALUES($1,'withdrawal_released',$2,$3,$4,'withdrawal',$5)""",
                     row["user_id"], row["amount_ton"], -row["amount_ton"], f"withdrawal-release:{withdrawal_id}", str(withdrawal_id)
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'reject_withdrawal','withdrawal',$2,jsonb_build_object('note',$3::text,'user_id',$4::text))""",
+                    admin_id, str(withdrawal_id), note[:500], str(row["user_id"]),
                 )
 
     async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str, from_worker: bool = False) -> None:
