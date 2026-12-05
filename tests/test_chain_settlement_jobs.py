@@ -6,6 +6,35 @@ from app import worker
 
 
 class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_chain_payout_waits_for_seller_and_fee_receipts(self):
+        from app.ton_service import TonService
+
+        service = TonService()
+        service._escrow_address = "0:" + "1" * 64
+        deal = {
+            "deal_code": "SD-ABC123",
+            "nft_address": "0:" + "2" * 64,
+            "buyer_wallet": "0:" + "3" * 64,
+            "seller_wallet": "0:" + "4" * 64,
+            "price_ton": "10",
+            "fee_ton": "0.5",
+        }
+        on_step = AsyncMock()
+        with patch.object(service, "transfer_nft", new=AsyncMock(return_value="nft-send")), \
+             patch.object(service, "get_nft_info", new=AsyncMock(return_value={"owner_address": deal["buyer_wallet"]})), \
+             patch.object(service, "transfer_ton", new=AsyncMock(side_effect=["seller-send", "fee-send"])), \
+             patch.object(service, "verify_ton_transfer_received", new=AsyncMock(side_effect=["seller-receipt", "fee-receipt"])) as verify, \
+             patch("app.ton_service.settings.FEE_WALLET", "0:" + "5" * 64), \
+             patch("app.ton_service.addresses_equal", return_value=True), \
+             patch("app.ton_service.asyncio.sleep", new=AsyncMock()):
+            result = await service.execute_atomic_payout(deal, on_step=on_step)
+
+        self.assertEqual(result, ("nft-send", "seller-send", "fee-send"))
+        self.assertEqual(verify.await_count, 2)
+        self.assertEqual(verify.await_args_list[0].args[0], deal["seller_wallet"])
+        self.assertEqual(verify.await_args_list[1].args[1], Decimal("0.5"))
+        self.assertEqual([call.args[0] for call in on_step.await_args_list], ["nft", "seller", "fee"])
+
     async def test_seller_payment_is_paused_until_buyer_owns_nft(self):
         from app.ton_service import TonService
 
