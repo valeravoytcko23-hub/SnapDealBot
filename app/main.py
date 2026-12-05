@@ -30,6 +30,22 @@ logger = logging.getLogger("snapdeal.main")
 FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 
 
+async def _run_with_postgres_lock(lock_id: int, name: str, runner) -> None:
+    """Hold a session advisory lock for the full lifetime of a singleton process."""
+    if db.pool is None:
+        raise RuntimeError("Database pool is not initialized")
+    async with db.pool.acquire() as conn:
+        acquired = await conn.fetchval("SELECT pg_try_advisory_lock($1)", lock_id)
+        if not acquired:
+            logger.warning("%s is already active in another application replica", name)
+            return
+        try:
+            logger.info("%s acquired singleton lock", name)
+            await runner()
+        finally:
+            await conn.fetchval("SELECT pg_advisory_unlock($1)", lock_id)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.connect()
@@ -37,21 +53,34 @@ async def lifespan(app: FastAPI):
     ton_service.init_wallet()
 
     stop_event = asyncio.Event()
-    watcher_task = asyncio.create_task(watcher_loop(stop_event))
 
+    async def run_watcher():
+        await _run_with_postgres_lock(
+            734829105, "blockchain-watcher", lambda: watcher_loop(stop_event)
+        )
+
+    watcher_task = asyncio.create_task(run_watcher())
     polling_task = None
     if bot:
-        await bot.delete_webhook(drop_pending_updates=True)
-        polling_task = asyncio.create_task(dp.start_polling(bot))
+        async def run_telegram_polling():
+            async def poll():
+                await bot.delete_webhook(drop_pending_updates=True)
+                await dp.start_polling(bot)
+            await _run_with_postgres_lock(734829106, "telegram-polling", poll)
+        polling_task = asyncio.create_task(run_telegram_polling())
 
     logger.info("SnapDeal service started")
-    yield
-
-    stop_event.set()
-    watcher_task.cancel()
-    if polling_task:
-        polling_task.cancel()
-    await db.close()
+    try:
+        yield
+    finally:
+        stop_event.set()
+        tasks = [watcher_task]
+        if polling_task:
+            tasks.append(polling_task)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await db.close()
 
 
 app = FastAPI(title="SnapDeal TON NFT Escrow", lifespan=lifespan)
@@ -147,7 +176,15 @@ def serialize_deal(deal: dict) -> dict:
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "network": settings.TON_NETWORK, "escrow_wallet": ton_service.escrow_address}
+    if db.pool is None:
+        return JSONResponse({"status": "not_ready", "dependency": "database"}, status_code=503)
+    try:
+        async with db.pool.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+    except Exception:
+        logger.exception("Readiness check failed")
+        return JSONResponse({"status": "not_ready", "dependency": "database"}, status_code=503)
+    return {"status": "ok", "network": settings.TON_NETWORK}
 
 
 @app.get("/tonconnect-manifest.json")
