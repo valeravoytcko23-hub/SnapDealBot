@@ -218,5 +218,59 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         review.assert_awaited_once()
 
 
+    async def test_wallet_withdrawal_is_paid_only_after_recipient_confirmation(self):
+        job = {
+            "id": 42,
+            "destination_wallet": "0:" + "6" * 64,
+            "amount_ton": Decimal("1.25"),
+        }
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \\
+             patch.object(worker.wallet_service, "mark_stale_withdrawals_for_review", new=AsyncMock()) as stale, \\
+             patch.object(worker.wallet_service, "list_approved_withdrawals", new=AsyncMock(return_value=[job])), \\
+             patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \\
+             patch.object(worker.ton_service, "_escrow_address", "0:" + "7" * 64), \\
+             patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")) as send, \\
+             patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(return_value="recipient-hash")) as verify, \\
+             patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \\
+             patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
+            await worker.process_wallet_withdrawal_jobs()
+
+        stale.assert_awaited_once()
+        send.assert_awaited_once_with(
+            destination_wallet=job["destination_wallet"],
+            amount_ton=Decimal("1.25"),
+            comment="SnapDeal withdrawal #42",
+        )
+        verify.assert_awaited_once_with(
+            job["destination_wallet"],
+            Decimal("1.25"),
+            "SnapDeal withdrawal #42",
+            expected_sender="0:" + "7" * 64,
+        )
+        paid.assert_awaited_once_with(42, None, "recipient-hash", from_worker=True)
+        review.assert_not_awaited()
+
+    async def test_unconfirmed_wallet_withdrawal_enters_manual_review(self):
+        job = {
+            "id": 43,
+            "destination_wallet": "0:" + "8" * 64,
+            "amount_ton": Decimal("2"),
+        }
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \\
+             patch.object(worker.wallet_service, "mark_stale_withdrawals_for_review", new=AsyncMock()), \\
+             patch.object(worker.wallet_service, "list_approved_withdrawals", new=AsyncMock(return_value=[job])), \\
+             patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \\
+             patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")), \\
+             patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(side_effect=RuntimeError("recipient trace pending"))), \\
+             patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \\
+             patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
+            await worker.process_wallet_withdrawal_jobs()
+
+        paid.assert_not_awaited()
+        review.assert_awaited_once_with(43, "recipient trace pending")
+
+
 if __name__ == "__main__":
     unittest.main()
