@@ -71,3 +71,16 @@ The internal wallet is an accounting ledger backed by PostgreSQL. It is not a cu
 2. Use a dedicated TON Testnet wallet and Testnet TONAPI key. Verify exact deposits, wrong-amount review, duplicate event handling, withdrawal approval/rejection, a successful payout, and worker restart during a payout.
 3. Verify that every ledger delta reconciles to `wallet_accounts` and platform ledger totals.
 4. Only then consider enabling real deposits and withdrawals. Enabling mainnet flags is an operator decision and is not performed by this deployment.
+
+
+### Admin roles and NFT collection policy
+
+Existing `ADMIN_TG_IDS` entries retain full superadmin access. For least-privilege access, configure `ADMIN_ROLE_MAP` as a JSON object keyed by Telegram numeric user ID, for example:
+
+```json
+{"123456789":["finance"],"234567890":["disputes"],"345678901":["support"]}
+```
+
+Roles: `finance` (wallet/deposit/withdrawal/payout operations and finance views), `disputes` (dispute review and resolution), `support` and `operator` (read-only overview). Unknown roles and malformed role maps grant no access. Keep the legacy superadmin list restricted.
+
+Optional NFT safeguards: set `NFT_ALLOWED_COLLECTIONS` to a comma-separated list of normalized TON collection addresses to restrict new deals to those collections. Set `NFT_REQUIRE_VERIFIED=true` to reject NFTs not marked verified by TONAPI. Both safeguards are opt-in for backwards compatibility; configure and validate them before accepting real assets.
