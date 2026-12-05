@@ -521,6 +521,8 @@ async def api_admin_deposit_reviews(tg_user: dict = Depends(get_current_tg_user)
 @app.post("/api/admin/deposit-reviews/{review_id}/credit")
 async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user)
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        raise HTTPException(status_code=503, detail="Зачисление в mainnet отключено до проверки custody-настроек")
     try:
         await wallet_service.credit_deposit_review(review_id, admin_id)
         return {"status": "credited"}
@@ -567,8 +569,6 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 @app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
 async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user)
-    if settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED:
-        raise HTTPException(status_code=409, detail="Автоматические выплаты включены. Не отправляйте ручной перевод параллельно с воркером.")
     try:
         await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
         return {"status": "paid"}
