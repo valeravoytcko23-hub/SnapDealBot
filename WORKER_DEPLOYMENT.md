@@ -62,3 +62,8 @@ Unfinalized candidate traces are rechecked on subsequent worker iterations (up t
 
 
 If the trace API is temporarily unavailable after the raw transaction has been durably stored, the worker records a `trace_lookup_error` review reason and advances the ingestion cursor. The unresolved candidate is retried from the inbox on later worker cycles, so one provider error does not block ingestion of later account transactions. It remains ineligible for financial approval while trace evidence is missing.
+
+
+## Independent NFT owner verification
+
+For each recognized TEP-62 ownership notification, the worker separately reads the NFT item's current owner through the NFT API and stores the owner address plus a boolean indicating whether the escrow address is the current owner. Failed lookups and transfers not yet reflected by the indexer remain unverified and are retried on later worker cycles. This is not a deal approval: the previous owner must still match the seller wallet recorded on the deal, and the NFT item must match the deal's expected NFT address before any deal transition.
