@@ -182,3 +182,40 @@ CREATE TABLE IF NOT EXISTS wallet_platform_ledger (
 
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_error TEXT;
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_reviewed_by BIGINT REFERENCES users(id);
+
+
+-- Financial workflow hardening: bind each deposit intent to an exact amount,
+-- preserve unmatched/mismatched transfers for reconciliation, and make withdrawal
+-- processing idempotent across worker restarts.
+ALTER TABLE wallet_deposit_intents
+    ADD COLUMN IF NOT EXISTS expected_ton NUMERIC(24,9);
+
+CREATE TABLE IF NOT EXISTS wallet_deposit_reviews (
+    id BIGSERIAL PRIMARY KEY,
+    intent_id BIGINT REFERENCES wallet_deposit_intents(id),
+    memo VARCHAR(40) NOT NULL,
+    chain_tx_id TEXT NOT NULL UNIQUE,
+    sender_wallet TEXT,
+    received_ton NUMERIC(24,9) NOT NULL,
+    expected_ton NUMERIC(24,9),
+    reason TEXT NOT NULL,
+    status VARCHAR(20) NOT NULL DEFAULT 'pending_review'
+      CHECK (status IN ('pending_review','credited','refunded','rejected')),
+    reviewed_by BIGINT REFERENCES users(id),
+    review_note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    resolved_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_deposit_reviews_status
+    ON wallet_deposit_reviews(status, created_at);
+
+ALTER TABLE wallet_withdrawals
+    DROP CONSTRAINT IF EXISTS wallet_withdrawals_status_check;
+ALTER TABLE wallet_withdrawals
+    ADD CONSTRAINT wallet_withdrawals_status_check
+    CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review'));
+
+ALTER TABLE deal_disputes
+    ADD COLUMN IF NOT EXISTS previous_deal_status VARCHAR(32);
+ALTER TABLE deal_disputes
+    ADD COLUMN IF NOT EXISTS decision VARCHAR(32);

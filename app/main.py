@@ -96,8 +96,12 @@ class DealMessageRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=2000)
 
 
+class WalletDepositRequest(BaseModel):
+    amount_ton: Decimal = Field(..., ge=Decimal("0.000000001"), max_digits=18, decimal_places=9)
+
+
 class WalletWithdrawRequest(BaseModel):
-    amount_ton: Decimal = Field(..., gt=Decimal("0"), max_digits=18, decimal_places=6)
+    amount_ton: Decimal = Field(..., gt=Decimal("0"), max_digits=18, decimal_places=9)
     destination_wallet: str = Field(..., min_length=10, max_length=128)
 
 
@@ -114,6 +118,7 @@ class AdminPaidRequest(BaseModel):
 
 
 class AdminDisputeResolution(BaseModel):
+    decision: str = Field(..., pattern="^(continue|return_to_seller)$")
     resolution: str = Field(..., min_length=10, max_length=2000)
 
 
@@ -179,6 +184,8 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
             "vip_discount_percent": str(vip_discount),
             "wallet_min_deposit_ton": str(settings.WALLET_MIN_DEPOSIT_TON),
             "wallet_min_withdraw_ton": str(settings.WALLET_MIN_WITHDRAW_TON),
+            "wallet_custody_enabled": settings.WALLET_CUSTODY_ENABLED,
+            "payout_automation_enabled": settings.PAYOUT_AUTOMATION_ENABLED,
             "escrow_wallet": ton_service.escrow_address,
             "commission_percent": str(settings.COMMISSION_PERCENT),
             "min_commission_ton": str(settings.MIN_COMMISSION_TON),
@@ -446,14 +453,17 @@ async def api_wallet_history(tg_user: dict = Depends(get_current_tg_user)):
 
 
 @app.post("/api/wallet/deposit-intent")
-async def api_wallet_deposit_intent(tg_user: dict = Depends(get_current_tg_user)):
+async def api_wallet_deposit_intent(payload: WalletDepositRequest, tg_user: dict = Depends(get_current_tg_user)):
     if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
         raise HTTPException(status_code=503, detail="Приём реальных средств отключён до завершения проверки custody-настроек")
-    intent = await wallet_service.create_deposit_intent(int(tg_user["id"]))
-    intent["address"] = ton_service.escrow_address
-    if not intent["address"]:
+    if not ton_service.escrow_address:
         raise HTTPException(status_code=503, detail="Адрес приёма TON пока не настроен")
-    return {"intent": intent}
+    try:
+        intent = await wallet_service.create_deposit_intent(int(tg_user["id"]), payload.amount_ton)
+        intent["address"] = ton_service.escrow_address
+        return {"intent": intent}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/wallet/withdraw")
@@ -471,6 +481,12 @@ async def api_wallet_withdraw(payload: WalletWithdrawRequest, tg_user: dict = De
 @app.get("/api/referrals")
 async def api_referrals(tg_user: dict = Depends(get_current_tg_user)):
     return {"referrals": await wallet_service.referral_summary(int(tg_user["id"]))}
+
+
+@app.get("/api/admin/wallets/{user_id}/history")
+async def api_admin_wallet_history(user_id: int, tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"transactions": await wallet_service.history(user_id, limit=100)}
 
 
 @app.post("/api/deals/{deal_code}/dispute")
@@ -494,6 +510,34 @@ async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
 async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
     return {"withdrawals": await wallet_service.admin_withdrawals()}
+
+
+@app.get("/api/admin/deposit-reviews")
+async def api_admin_deposit_reviews(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"reviews": await wallet_service.admin_deposit_reviews()}
+
+
+@app.post("/api/admin/deposit-reviews/{review_id}/credit")
+async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user)
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        raise HTTPException(status_code=503, detail="Зачисление в mainnet отключено до проверки custody-настроек")
+    try:
+        await wallet_service.credit_deposit_review(review_id, admin_id)
+        return {"status": "credited"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/admin/withdrawals/{withdrawal_id}/approve")
+async def api_admin_approve_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user)
+    try:
+        await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
+        return {"status": "approved"}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @app.get("/api/admin/chain-payouts")
 async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
@@ -553,8 +597,8 @@ async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRe
 async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolution, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user)
     try:
-        await wallet_service.resolve_dispute(dispute_id, admin_id, payload.resolution)
-        return {"status": "resolved", "note": "Статус спора закрыт; перемещение активов выполняется отдельно вручную"}
+        await wallet_service.resolve_dispute(dispute_id, admin_id, payload.decision, payload.resolution)
+        return {"status": "resolved", "decision": payload.decision}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 

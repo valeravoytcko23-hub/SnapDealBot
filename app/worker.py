@@ -67,38 +67,54 @@ async def process_blockchain_events() -> None:
                 comment = str(ton_transfer.get("comment") or "").strip()
                 deposit_match = re.search(r"\bSDW-[A-F0-9]{16}\b", comment, re.IGNORECASE)
                 if deposit_match:
-                    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
-                        logger.warning("Ignoring wallet deposit while mainnet custody is disabled")
-                        continue
                     amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                     amount_ton = amount_nano / NANO
                     sender = (ton_transfer.get("sender") or {}).get("address")
+                    custody_allowed = settings.TON_NETWORK.lower() == "testnet" or settings.WALLET_CUSTODY_ENABLED
                     try:
                         credited = await wallet_service.credit_deposit(
-                            unique_tx_id, deposit_match.group(0), sender or "", amount_ton
+                            unique_tx_id, deposit_match.group(0), sender or "", amount_ton,
+                            allow_credit=custody_allowed,
                         )
-                        if credited:
+                        if credited and credited.get("status") == "credited":
                             logger.info("Wallet deposit credited: user=%s amount=%s TON", credited["user_id"], credited["credited_ton"])
+                        elif credited:
+                            logger.warning("Wallet deposit requires review: tx=%s reason=%s", unique_tx_id, credited.get("reason"))
                     except Exception:
                         logger.exception("Wallet deposit processing failed for tx %s", unique_tx_id)
                     continue
 
                 match = DEAL_CODE_RE.search(comment)
+                amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
+                deposit_amount_ton = amount_nano / NANO
+                amount_ton = deposit_amount_ton.quantize(Decimal("0.0001"))
+                sender = (ton_transfer.get("sender") or {}).get("address")
                 if not match:
+                    # Do not silently strand transfers sent to the custody address without a valid intent.
+                    try:
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", deposit_amount_ton)
+                    except Exception:
+                        logger.exception("Unmatched escrow transfer requires reconciliation: %s", unique_tx_id)
                     continue
 
                 deal_code = match.group(0).upper()
-                amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
-                amount_ton = (amount_nano / NANO).quantize(Decimal("0.0001"))
-
                 # A matching deal code is not enough: only the registered buyer may fund it.
-                sender = (ton_transfer.get("sender") or {}).get("address")
                 candidate = await db.get_deal(deal_code)
                 if not candidate or not addresses_equal(sender, candidate.get("buyer_wallet")):
                     logger.warning("Ignoring payment for %s from unexpected sender %s", deal_code, sender)
+                    try:
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", deposit_amount_ton)
+                    except Exception:
+                        logger.exception("Unexpected escrow transfer requires reconciliation: %s", unique_tx_id)
                     continue
 
                 deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton)
+                if not deal:
+                    # Wrong amount or an invalid deal state: retain the incoming transfer for review.
+                    try:
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or deal_code, sender or "", deposit_amount_ton)
+                    except Exception:
+                        logger.exception("Unmatched deal transfer requires reconciliation: %s", unique_tx_id)
                 if deal:
                     logger.info("Payment received for deal %s (%s TON)", deal_code, amount_ton)
                     await notify_deal_users(
@@ -107,7 +123,7 @@ async def process_blockchain_events() -> None:
                         f"Сделка: <code>{deal_code}</code>\n"
                         f"Запускаем автоматическую отправку NFT покупателю и TON продавцу...",
                     )
-                    if settings.TON_NETWORK.lower() != "testnet" and not settings.PAYOUT_AUTOMATION_ENABLED:
+                    if settings.TON_NETWORK.lower() != "testnet" and not (settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED):
                         logger.warning("Mainnet payout automation disabled for deal %s; funds remain on escrow for manual reconciliation", deal_code)
                         await notify_deal_users(
                             deal,
@@ -144,7 +160,7 @@ async def process_blockchain_events() -> None:
 
 
 async def process_wallet_payout_jobs() -> None:
-    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+    if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
     jobs = await db.list_wallet_payout_jobs(limit=20)
     for deal in jobs:
@@ -183,12 +199,38 @@ async def process_wallet_payout_jobs() -> None:
                 logger.exception("Internal wallet settlement needs reconciliation for %s", deal_code)
 
 
+async def process_wallet_withdrawal_jobs() -> None:
+    # Convert abandoned in-flight attempts to manual review even if automation was disabled after restart.
+    await wallet_service.mark_stale_withdrawals_for_review()
+    # Mainnet and testnet payouts are both opt-in. Approval alone never broadcasts funds.
+    if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
+        return
+    jobs = await wallet_service.list_approved_withdrawals(limit=10)
+    for job in jobs:
+        claimed = await wallet_service.claim_withdrawal(job["id"])
+        if not claimed:
+            continue
+        try:
+            tx_hash = await ton_service.transfer_ton(
+                destination_wallet=claimed["destination_wallet"],
+                amount_ton=Decimal(str(claimed["amount_ton"])),
+                comment=f"SnapDeal withdrawal #{claimed['id']}",
+            )
+            # Persist the returned hash before treating the locked balance as paid.
+            await wallet_service.mark_withdrawal_paid(claimed["id"], None, tx_hash, from_worker=True)
+            logger.info("Wallet withdrawal %s broadcast and recorded", claimed["id"])
+        except Exception as exc:
+            logger.exception("Withdrawal %s requires manual reconciliation", claimed["id"])
+            await wallet_service.mark_withdrawal_manual_review(claimed["id"], str(exc))
+
+
 async def watcher_loop(stop_event: asyncio.Event) -> None:
     logger.info("Blockchain watcher started")
     while not stop_event.is_set():
         try:
             await process_blockchain_events()
             await process_wallet_payout_jobs()
+            await process_wallet_withdrawal_jobs()
             expired_deals = await db.cancel_or_expire_deals()
             for d in expired_deals:
                 if d["status"] == "cancelled":

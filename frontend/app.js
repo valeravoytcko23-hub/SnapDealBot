@@ -691,7 +691,7 @@ async function openDealRoom(dealCode) {
       actionsEl.appendChild(cancelBtn);
     }
 
-    if (["nft_deposited", "awaiting_nft_return"].includes(deal.status)) {
+    if (["nft_deposited", "awaiting_nft_return"].includes(deal.status) || (deal.status === "paid" && deal.payment_source === "wallet" && deal.payout_state === "pending")) {
       const disputeBtn = document.createElement("button");
       disputeBtn.className = "btn btn-danger";
       disputeBtn.textContent = "⚖️ Открыть спор";
@@ -813,7 +813,9 @@ async function loadWallet() {
     document.getElementById("wallet-locked").textContent = `${Number(w.locked_ton).toFixed(3)} TON`;
     document.getElementById("wallet-total").textContent = `${Number(w.total_ton).toFixed(3)} TON`;
     document.getElementById("wallet-vip").textContent = String(w.vip_tier || "standard").toUpperCase();
+    document.getElementById("wallet-vip-info").textContent = `Скидка VIP: ${Number(w.vip_discount_percent || 0)}% · ${w.deals_completed} завершённых сделок · оборот ${Number(w.volume_ton || 0).toFixed(2)} TON`;
     document.getElementById("wallet-deposit-amount").min = w.minimum_deposit_ton || "10";
+    document.getElementById("wallet-withdraw-amount").min = w.minimum_withdraw_ton || "1";
     const history = await api("/api/wallet/history");
     const historyEl = document.getElementById("wallet-history");
     historyEl.innerHTML = "";
@@ -824,8 +826,9 @@ async function loadWallet() {
       const title = document.createElement("strong");
       title.textContent = tx.type.replaceAll("_", " ");
       const amount = document.createElement("span");
-      const totalDelta = Number(tx.available_delta) + Number(tx.locked_delta);
-      amount.textContent = `${totalDelta > 0 ? "+" : ""}${totalDelta.toFixed(3)} TON`;
+      const availableDelta = Number(tx.available_delta);
+      const lockedDelta = Number(tx.locked_delta);
+      amount.textContent = `доступно ${availableDelta > 0 ? "+" : ""}${availableDelta.toFixed(3)} · резерв ${lockedDelta > 0 ? "+" : ""}${lockedDelta.toFixed(3)} TON`;
       const date = document.createElement("small");
       date.textContent = new Date(tx.created_at).toLocaleString("ru-RU");
       row.append(title, amount, date);
@@ -847,31 +850,64 @@ async function loadAdminPanel() {
     const o = data.overview;
     const overview = document.getElementById("admin-overview");
     overview.innerHTML = "";
-    [["Пользователи",o.users],["Открытые споры",o.open_disputes],["Заявки на вывод",o.pending_withdrawals],["Платежи на сверке",o.pending_wallet_payouts],["Баланс пользователей",Number(o.user_available_ton).toFixed(3)+" TON"],["Резерв платформы",Number(o.platform_reserve_ton).toFixed(3)+" TON"]].forEach(([k,v]) => {
+    [["Пользователи",o.users],["Открытые споры",o.open_disputes],["Заявки на вывод",o.pending_withdrawals],["Пополнения на сверке",o.pending_deposit_reviews],["Платежи на сверке",o.pending_wallet_payouts],["Баланс пользователей",Number(o.user_available_ton).toFixed(3)+" TON"],["Резерв платформы",Number(o.platform_reserve_ton).toFixed(3)+" TON"]].forEach(([k,v]) => {
       const item = document.createElement("div");
       const label = document.createElement("span"); label.textContent = k;
       const value = document.createElement("strong"); value.textContent = v;
       item.append(label,value); overview.appendChild(item);
     });
+    const depositReviews = await api("/api/admin/deposit-reviews");
+    const drEl = document.getElementById("admin-deposit-reviews"); drEl.replaceChildren();
+    depositReviews.reviews.forEach((r) => {
+      const row = document.createElement("div"); row.className = "wallet-history-row";
+      const info = document.createElement("span");
+      info.textContent = `#${r.id} · user ${r.user_id ?? "не определён"} · ${r.received_ton} TON (ожидалось ${r.expected_ton ?? "неизвестно"}) · ${r.reason} · tx ${r.chain_tx_id}`;
+      row.appendChild(info);
+      if (r.user_id) {
+        const credit = document.createElement("button"); credit.className = "btn btn-gold"; credit.textContent = "Зачислить после сверки";
+        credit.onclick = async () => {
+          if (!window.confirm("Сверили перевод в TON Explorer и подтверждаете зачисление этой суммы?")) return;
+          try { await api(`/api/admin/deposit-reviews/${r.id}/credit`,{method:"POST"}); showToast("Пополнение зачислено"); loadWallet(); }
+          catch(e){showToast(e.message);}
+        };
+        row.appendChild(credit);
+      }
+      drEl.appendChild(row);
+    });
+    if (!depositReviews.reviews.length) drEl.textContent = "Пополнений на сверке нет.";
+
     const withdrawals = await api("/api/admin/withdrawals");
-    const wEl = document.getElementById("admin-withdrawals"); wEl.innerHTML = "";
+    const wEl = document.getElementById("admin-withdrawals"); wEl.replaceChildren();
     withdrawals.withdrawals.forEach((w) => {
       const row = document.createElement("div"); row.className = "wallet-history-row";
       const info = document.createElement("span");
       info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status} · ${w.destination_wallet}`;
-      const paid = document.createElement("button"); paid.className = "btn btn-ghost"; paid.textContent = "✓ Отмечено выплаченным";
-      paid.onclick = async () => {
-        const tx_hash = window.prompt("Вставьте hash уже отправленной TON-транзакции:");
-        if (!tx_hash) return;
-        try { await api(`/api/admin/withdrawals/${w.id}/paid`,{method:"POST",body:JSON.stringify({tx_hash})}); showToast("Выплата зафиксирована"); loadWallet(); }
-        catch(e){showToast(e.message);}
-      };
-      const reject = document.createElement("button"); reject.className = "btn btn-danger"; reject.textContent = "Отклонить";
-      reject.onclick = async () => {
-        try { await api(`/api/admin/withdrawals/${w.id}/reject`,{method:"POST",body:JSON.stringify({note:"Отклонено администратором"})}); showToast("Заявка отклонена"); loadWallet(); }
-        catch(e){showToast(e.message);}
-      };
-      row.append(info,paid,reject); wEl.appendChild(row);
+      row.appendChild(info);
+      if (w.status === "pending_review") {
+        const approve = document.createElement("button"); approve.className = "btn btn-gold"; approve.textContent = "Одобрить";
+        approve.onclick = async () => {
+          if (!window.confirm("Одобрить вывод? При включённой автоматизации TON будет отправлен автоматически.")) return;
+          try { await api(`/api/admin/withdrawals/${w.id}/approve`,{method:"POST",body:JSON.stringify({note:"Одобрено администратором"})}); showToast("Заявка одобрена"); loadWallet(); }
+          catch(e){showToast(e.message);}
+        };
+        row.appendChild(approve);
+        const reject = document.createElement("button"); reject.className = "btn btn-danger"; reject.textContent = "Отклонить";
+        reject.onclick = async () => {
+          try { await api(`/api/admin/withdrawals/${w.id}/reject`,{method:"POST",body:JSON.stringify({note:"Отклонено администратором"})}); showToast("Заявка отклонена, резерв возвращён"); loadWallet(); }
+          catch(e){showToast(e.message);}
+        };
+        row.appendChild(reject);
+      } else if (w.status === "manual_review" || (w.status === "approved" && !state.config?.payout_automation_enabled)) {
+        const paid = document.createElement("button"); paid.className = "btn btn-ghost"; paid.textContent = "Зафиксировать ручную выплату";
+        paid.onclick = async () => {
+          const tx_hash = window.prompt("Сначала отправьте TON и проверьте адрес/сумму в TON Explorer. Вставьте hash:");
+          if (!tx_hash) return;
+          try { await api(`/api/admin/withdrawals/${w.id}/paid`,{method:"POST",body:JSON.stringify({tx_hash})}); showToast("Выплата зафиксирована"); loadWallet(); }
+          catch(e){showToast(e.message);}
+        };
+        row.appendChild(paid);
+      }
+      wEl.appendChild(row);
     });
     if (!withdrawals.withdrawals.length) wEl.textContent = "Активных заявок нет.";
     const payouts = await api("/api/admin/payouts");
@@ -925,14 +961,22 @@ async function loadAdminPanel() {
     disputes.disputes.forEach((d) => {
       const row = document.createElement("div"); row.className = "wallet-history-row";
       const info = document.createElement("span"); info.textContent = `${d.deal_code} · ${d.username || d.opened_by}: ${d.reason}`;
-      const resolve = document.createElement("button"); resolve.className = "btn btn-gold"; resolve.textContent = "Закрыть спор";
-      resolve.onclick = async () => {
-        const resolution = window.prompt("Опишите решение. Перевод активов выполняется отдельно:");
+      const continueBtn = document.createElement("button"); continueBtn.className = "btn btn-gold"; continueBtn.textContent = "Продолжить сделку";
+      continueBtn.onclick = async () => {
+        const resolution = window.prompt("Причина решения (минимум 10 символов):");
         if (!resolution || resolution.trim().length < 10) return;
-        try { await api(`/api/admin/disputes/${d.id}/resolve`,{method:"POST",body:JSON.stringify({resolution})}); showToast("Решение сохранено"); loadWallet(); }
+        try { await api(`/api/admin/disputes/${d.id}/resolve`,{method:"POST",body:JSON.stringify({decision:"continue",resolution})}); showToast("Сделка разблокирована"); loadWallet(); }
         catch(e){showToast(e.message);}
       };
-      row.append(info,resolve); dEl.appendChild(row);
+      const returnBtn = document.createElement("button"); returnBtn.className = "btn btn-danger"; returnBtn.textContent = "Вернуть NFT продавцу";
+      returnBtn.onclick = async () => {
+        const resolution = window.prompt("Объясните возврат (минимум 10 символов):");
+        if (!resolution || resolution.trim().length < 10) return;
+        if (!window.confirm("Подтвердить? При внутренней оплате баланс покупателя будет возвращён, а NFT можно будет отправить продавцу.")) return;
+        try { await api(`/api/admin/disputes/${d.id}/resolve`,{method:"POST",body:JSON.stringify({decision:"return_to_seller",resolution})}); showToast("Спор разрешён; NFT ожидает возврата продавцу"); loadWallet(); }
+        catch(e){showToast(e.message);}
+      };
+      row.append(info,continueBtn,returnBtn); dEl.appendChild(row);
     });
     if (!disputes.disputes.length) dEl.textContent = "Открытых споров нет.";
   } catch (_) { panel.classList.add("hidden"); }
@@ -940,20 +984,21 @@ async function loadAdminPanel() {
 
 document.getElementById("btn-wallet-refresh").addEventListener("click", loadWallet);
 document.getElementById("btn-wallet-deposit").addEventListener("click", async () => {
-  const amount = Number(document.getElementById("wallet-deposit-amount").value || 0);
-  if (amount < 10) return showToast("Минимальное пополнение — 10 TON");
+  const amount = document.getElementById("wallet-deposit-amount").value.trim();
+  if (!amount || Number(amount) < 10) return showToast("Минимальное пополнение — 10 TON");
   try {
-    const data = await api("/api/wallet/deposit-intent",{method:"POST"});
+    const data = await api("/api/wallet/deposit-intent",{method:"POST",body:JSON.stringify({amount_ton:amount})});
     const intent = data.intent;
     const box = document.getElementById("wallet-deposit-instructions");
     box.classList.remove("hidden");
-    box.textContent = `Сеть: ${intent.network.toUpperCase()} · Отправьте ${amount} TON (минимум ${intent.minimum_ton} TON) на адрес ${intent.address} с комментарием ${intent.memo}. Комиссия сервиса: ${intent.fee_percent}%. Реквизиты действуют до ${new Date(intent.expires_at).toLocaleTimeString("ru-RU")}.`;
+    box.textContent = `Сеть: ${intent.network.toUpperCase()} · Отправьте ровно ${intent.expected_ton} TON на адрес ${intent.address} с комментарием ${intent.memo}. Комиссия сервиса: ${intent.fee_percent}%. Реквизиты действуют до ${new Date(intent.expires_at).toLocaleTimeString("ru-RU")}.`;
     showToast("Реквизиты созданы. Не забудьте комментарий.");
   } catch(e) { showToast(e.message); }
 });
 document.getElementById("btn-wallet-withdraw").addEventListener("click", async () => {
-  const amount_ton = Number(document.getElementById("wallet-withdraw-amount").value || 0);
+  const amount_ton = document.getElementById("wallet-withdraw-amount").value.trim();
   const destination_wallet = document.getElementById("wallet-withdraw-address").value.trim();
+  if (!amount_ton || Number(amount_ton) < 1) return showToast("Минимальный вывод — 1 TON");
   try {
     const data = await api("/api/wallet/withdraw",{method:"POST",body:JSON.stringify({amount_ton,destination_wallet})});
     showToast(`Заявка #${data.withdrawal.id} отправлена на проверку`);
@@ -986,5 +1031,23 @@ async function bootstrap() {
     console.warn("Bootstrap warning:", e.message);
   }
 }
+
+document.getElementById("btn-admin-wallet-history")?.addEventListener("click", async () => {
+  const userId = Number(document.getElementById("admin-wallet-user-id")?.value || 0);
+  const target = document.getElementById("admin-wallet-history");
+  if (!userId) return showToast("Введите Telegram user ID");
+  try {
+    const data = await api(`/api/admin/wallets/${userId}/history`);
+    target.replaceChildren();
+    if (!data.transactions.length) target.textContent = "Записей нет.";
+    data.transactions.forEach((tx) => {
+      const row = document.createElement("div"); row.className = "wallet-history-row";
+      const title = document.createElement("strong"); title.textContent = `#${tx.id} · ${tx.type} · ${tx.reference_id || ""}`;
+      const amount = document.createElement("span"); amount.textContent = `available ${tx.available_delta} / locked ${tx.locked_delta} TON`;
+      const date = document.createElement("small"); date.textContent = new Date(tx.created_at).toLocaleString("ru-RU");
+      row.append(title,amount,date); target.appendChild(row);
+    });
+  } catch(e) { showToast(e.message); }
+});
 
 bootstrap();
