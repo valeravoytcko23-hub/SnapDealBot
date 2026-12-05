@@ -183,12 +183,37 @@ async def process_wallet_payout_jobs() -> None:
                 logger.exception("Internal wallet settlement needs reconciliation for %s", deal_code)
 
 
+async def process_wallet_withdrawal_jobs() -> None:
+    # Mainnet and testnet payouts are both opt-in. Approval alone never broadcasts funds.
+    if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
+        return
+    await wallet_service.mark_stale_withdrawals_for_review()
+    jobs = await wallet_service.list_approved_withdrawals(limit=10)
+    for job in jobs:
+        claimed = await wallet_service.claim_withdrawal(job["id"])
+        if not claimed:
+            continue
+        try:
+            tx_hash = await ton_service.transfer_ton(
+                destination_wallet=claimed["destination_wallet"],
+                amount_ton=Decimal(str(claimed["amount_ton"])),
+                comment=f"SnapDeal withdrawal #{claimed['id']}",
+            )
+            # Persist the returned hash before treating the locked balance as paid.
+            await wallet_service.mark_withdrawal_paid(claimed["id"], None, tx_hash)
+            logger.info("Wallet withdrawal %s broadcast and recorded", claimed["id"])
+        except Exception as exc:
+            logger.exception("Withdrawal %s requires manual reconciliation", claimed["id"])
+            await wallet_service.mark_withdrawal_manual_review(claimed["id"], str(exc))
+
+
 async def watcher_loop(stop_event: asyncio.Event) -> None:
     logger.info("Blockchain watcher started")
     while not stop_event.is_set():
         try:
             await process_blockchain_events()
             await process_wallet_payout_jobs()
+            await process_wallet_withdrawal_jobs()
             expired_deals = await db.cancel_or_expire_deals()
             for d in expired_deals:
                 if d["status"] == "cancelled":
