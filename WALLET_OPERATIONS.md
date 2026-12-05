@@ -16,7 +16,7 @@ Set these in the SnapDealBot Render service:
 - `WALLET_MIN_WITHDRAW_TON`: minimum withdrawal request (default `1`).
 - `WALLET_REFERRAL_REWARD_PERCENT`: referral reward percentage of the platform deal fee (default `10`).
 - `WALLET_CUSTODY_ENABLED`: keep `false` until mainnet custody is approved.
-- `PAYOUT_AUTOMATION_ENABLED`: keep `false` on mainnet until payout recovery is implemented and tested.
+- `PAYOUT_AUTOMATION_ENABLED`: keep `false` on mainnet until end-to-end testnet payout and manual-reconciliation procedures are verified.
 
 Existing required variables remain `DATABASE_URL`, `BOT_TOKEN`, `TONAPI_KEY`, and `ESCROW_MNEMONIC`. Never place mnemonic words in GitHub or client-side code.
 
@@ -35,7 +35,13 @@ Opening a dispute changes the deal to `disputed`, preventing the normal payment 
 ## Known rollout limitations
 
 - Buyers can fund a deal from internal available balance. The buyer amount is held, the NFT is sent and ownership is checked, then seller proceeds are credited to the seller's internal balance; platform fee and gas reserve are tracked separately. Existing external payments still use TON Connect.
-- Mainnet payout automation remains disabled by default because NFT and TON transfers are sequential and require a durable per-step recovery/reconciliation state machine.
+- Chain payout attempts are atomically claimed in the database, and each returned NFT/seller/fee transaction hash is persisted before the next step. A failure moves the deal to manual review; the admin-only `/api/admin/chain-payouts` endpoint lists pending and interrupted payouts. This reduces duplicate-send risk but does not make sequential chain transfers atomic; a crash between broadcast and hash persistence still requires independent explorer reconciliation.
+- NFT refund requests are atomically claimed. Uncertain send outcomes move the deal to `refund_review` and must be reconciled manually; do not retry the refund blindly.
 - TonAPI watcher pagination/cursor persistence and unmatched deposit review are required before relying on the wallet for unrestricted mainnet custody.
 - VIP tiers are calculated from completed deal count or cumulative deal volume; tier discounts are applied to new deal fees (Silver 5%, Gold 10%, Platinum 15% by default).
 - Referral rewards are credited only from internal-wallet deal platform reserves; external-chain deal fees are paid out to the configured fee wallet and do not fund internal referral liabilities.
+
+
+## Browser origin policy
+
+Credentialed CORS is restricted to the origin derived from `WEBAPP_URL`. If a separate trusted browser origin is needed, add it to `CORS_ALLOWED_ORIGINS` as a comma-separated list of exact origins (scheme and host, no paths). Wildcard origins are intentionally ignored.

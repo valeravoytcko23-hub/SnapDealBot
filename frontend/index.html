@@ -91,14 +91,20 @@
     </section>
 
     <!-- DEAL ROOM VIEW -->
-    <section id="view-deal" class="hidden">
+    <section id="view-deal" class="hidden deal-room-modal" role="dialog" aria-modal="true" aria-labelledby="deal-room-title">
       <div class="card card-gold">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <div>
-            <span class="badge badge-gold" id="deal-code-badge">SD-XXXXXX</span>
-            <span class="badge badge-cyan" id="deal-status-badge" style="margin-left:6px;">created</span>
+            <div class="deal-room-heading">
+              <strong id="deal-room-title">P2P-сделка</strong>
+              <div><span class="badge badge-gold" id="deal-code-badge">SD-XXXXXX</span>
+              <span class="badge badge-cyan" id="deal-status-badge" style="margin-left:6px;">Ожидает участника</span></div>
+            </div>
           </div>
-          <button type="button" id="btn-back-list" class="btn btn-ghost" style="width:auto; padding:6px 10px; font-size:12px;">← Назад</button>
+          <div class="deal-room-controls">
+            <button type="button" id="btn-refresh-deal" class="btn btn-ghost deal-refresh-btn">↻ Обновить</button>
+            <button type="button" id="btn-back-list" class="btn btn-ghost deal-close-btn" aria-label="Закрыть окно сделки">✕</button>
+          </div>
         </div>
 
         <div class="nft-preview">
@@ -114,12 +120,24 @@
         <div id="deal-nft-links" class="nft-link-actions"></div>
 
         <div class="stepper">
-          <div class="step-pill" id="step-1">1. NFT у бота</div>
+          <div class="step-pill" id="step-1">1. NFT в эскроу</div>
           <div class="step-pill" id="step-2">2. Оплата TON</div>
-          <div class="step-pill" id="step-3">3. Обмен</div>
+          <div class="step-pill" id="step-3">3. Передача NFT</div>
         </div>
 
         <div id="deal-timer" class="timer-box hidden">Осталось времени: 20:00</div>
+        <div class="deal-participants">
+          <div><span>Продавец</span><strong id="deal-seller-wallet">Ожидает продавца</strong></div>
+          <div><span>Покупатель</span><strong id="deal-buyer-wallet">Ожидает покупателя</strong></div>
+        </div>
+        <div class="deal-terms"><span>Условия сделки</span><p id="deal-terms">Дополнительные условия не указаны.</p></div>
+        <section id="deal-guide" class="deal-guide" aria-live="polite">
+          <div class="deal-guide-kicker">ИНСТРУКЦИЯ ПО СДЕЛКЕ</div>
+          <h3 id="deal-guide-title">Подготовка сделки</h3>
+          <p id="deal-guide-intro">Здесь появятся следующие действия для вашей роли.</p>
+          <ol id="deal-guide-steps"></ol>
+          <p id="deal-guide-note" class="deal-guide-note"></p>
+        </section>
 
         <div style="background:var(--surface-2); border-radius:12px; padding:11px; margin-bottom:12px;">
           <div class="summary-row"><span>Цена продавца:</span><strong id="deal-price">0 TON</strong></div>
@@ -130,11 +148,21 @@
         <div id="deal-actions" style="display:flex; flex-direction:column; gap:8px;"></div>
       </div>
 
-      <!-- AI ASSISTANT INSIDE DEAL -->
+      <div class="card">
+        <h2>Чат участников сделки</h2>
+        <p class="wallet-hint">Обсуждайте условия только здесь. Не отправляйте seed-фразы, коды доступа или приватные ключи.</p>
+        <div id="chat-box" class="chat-box" aria-live="polite"></div>
+        <p id="deal-chat-access-note" class="wallet-hint hidden">Чтобы писать в этот чат, сначала присоединитесь к сделке.</p>
+        <div id="deal-chat-compose" class="deal-chat-compose">
+          <input id="deal-message-input" class="input" style="margin-bottom:0;" maxlength="2000" placeholder="Сообщение продавцу или покупателю..." />
+          <button type="button" id="btn-deal-message-send" class="btn btn-cyan" style="width:auto; padding:0 14px;">Отправить</button>
+        </div>
+      </div>
       <div class="card">
         <h2>ИИ-помощник сделки</h2>
-        <div id="chat-box" class="chat-box"></div>
-        <div style="display:flex; gap:8px;">
+        <div class="wallet-hint">ИИ объясняет этапы и риски, но не подтверждает подлинность NFT и не управляет переводами.</div>
+        <div id="ai-chat-box" class="chat-box"></div>
+        <div id="ai-chat-compose" class="deal-chat-compose">
           <input id="ai-chat-input" class="input" style="margin-bottom:0;" placeholder="Спросить ИИ о статусе, рисках или шагах..." />
           <button type="button" id="btn-ai-send" class="btn btn-cyan" style="width:auto; padding:0 14px;">→</button>
         </div>
@@ -193,7 +221,9 @@
         <h2>🛠️ Админ-панель</h2>
         <div id="admin-overview" class="wallet-mini-grid"></div>
         <h3>Заявки на вывод</h3><div id="admin-withdrawals" class="wallet-history"></div>
-        <h3>Платежи на ручной сверке</h3><div id="admin-payouts" class="wallet-history"></div>
+        <h3>Внутренние выплаты NFT</h3><div id="admin-payouts" class="wallet-history"></div>
+        <h3>On-chain выплаты на сверке</h3><div id="admin-chain-payouts" class="wallet-history"></div>
+        <h3>Возвраты NFT на сверке</h3><div id="admin-refunds" class="wallet-history"></div>
         <h3>Открытые споры</h3><div id="admin-disputes" class="wallet-history"></div>
       </div>
     </section>

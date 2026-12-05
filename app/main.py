@@ -1,6 +1,8 @@
 import asyncio
 import logging
+from html import escape as html_escape
 import pathlib
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from decimal import Decimal
 from fastapi import FastAPI, Depends, HTTPException, Query
@@ -54,12 +56,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="SnapDeal TON NFT Escrow", lifespan=lifespan)
 
+def _cors_origins() -> list[str]:
+    configured = [item.strip() for item in settings.CORS_ALLOWED_ORIGINS.split(",") if item.strip()]
+    webapp = urlsplit(settings.WEBAPP_URL)
+    if webapp.scheme and webapp.netloc:
+        configured.append(f"{webapp.scheme}://{webapp.netloc}")
+    return sorted({origin.rstrip("/") for origin in configured if origin != "*"})
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Telegram-Init-Data"],
 )
 
 
@@ -71,7 +80,7 @@ class CreateDealRequest(BaseModel):
     creator_role: str = Field(..., pattern="^(seller|buyer)$")
     creator_wallet: str = Field(..., min_length=10, max_length=128)
     nft_address: str = Field(..., min_length=10, max_length=256)
-    price_ton: Decimal = Field(..., gt=Decimal("0.01"))
+    price_ton: Decimal = Field(..., gt=Decimal("0.01"), max_digits=18, decimal_places=6)
     terms_note: str | None = Field(default=None, max_length=500)
 
 
@@ -83,8 +92,12 @@ class AIChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1000)
 
 
+class DealMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
+
+
 class WalletWithdrawRequest(BaseModel):
-    amount_ton: Decimal = Field(..., gt=Decimal("0"))
+    amount_ton: Decimal = Field(..., gt=Decimal("0"), max_digits=18, decimal_places=6)
     destination_wallet: str = Field(..., min_length=10, max_length=128)
 
 
@@ -178,7 +191,11 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.post("/api/wallet")
 async def api_bind_wallet(payload: WalletBindRequest, tg_user: dict = Depends(get_current_tg_user)):
-    user = await db.set_user_wallet(int(tg_user["id"]), payload.wallet_address.strip())
+    try:
+        address = normalize_ton_address(payload.wallet_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    user = await db.set_user_wallet(int(tg_user["id"]), address)
     return {"user": user}
 
 
@@ -208,16 +225,18 @@ async def api_my_deals(tg_user: dict = Depends(get_current_tg_user)):
 @app.post("/api/deals")
 async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(get_current_tg_user)):
     user_id = int(tg_user["id"])
+    try:
+        creator_wallet = normalize_ton_address(payload.creator_wallet)
+        nft_address = normalize_ton_address(payload.nft_address)
+        nft_info = await ton_service.get_nft_info(nft_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     await db.upsert_user(
         user_id=user_id,
         username=tg_user.get("username"),
         first_name=tg_user.get("first_name"),
-        wallet_address=payload.creator_wallet.strip(),
+        wallet_address=creator_wallet,
     )
-    try:
-        nft_info = await ton_service.get_nft_info(payload.nft_address)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
 
     ai_res = await ai_service.analyze_nft_and_terms(
         nft_info=nft_info,
@@ -227,7 +246,7 @@ async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(ge
     deal = await db.create_deal(
         creator_id=user_id,
         creator_role=payload.creator_role,
-        creator_wallet=payload.creator_wallet.strip(),
+        creator_wallet=creator_wallet,
         nft_info=nft_info,
         price_ton=payload.price_ton,
         terms_note=payload.terms_note,
@@ -264,14 +283,18 @@ async def api_join_deal(
     tg_user: dict = Depends(get_current_tg_user),
 ):
     user_id = int(tg_user["id"])
+    try:
+        wallet_address = normalize_ton_address(payload.wallet_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     await db.upsert_user(
         user_id=user_id,
         username=tg_user.get("username"),
         first_name=tg_user.get("first_name"),
-        wallet_address=payload.wallet_address.strip(),
+        wallet_address=wallet_address,
     )
     try:
-        deal = await db.join_deal(deal_code, user_id, payload.wallet_address.strip())
+        deal = await db.join_deal(deal_code, user_id, wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -312,27 +335,74 @@ async def api_cancel_deal(deal_code: str, tg_user: dict = Depends(get_current_tg
 @app.post("/api/deals/{deal_code}/refund-nft")
 async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     user_id = int(tg_user["id"])
+    existing = await db.get_deal(deal_code)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if existing.get("seller_id") != user_id:
+        raise HTTPException(status_code=403, detail="Вернуть NFT может только продавец")
+
+    deal = await db.claim_nft_refund(deal_code, user_id)
+    if not deal:
+        raise HTTPException(status_code=409, detail="Возврат уже выполняется или недоступен для этой сделки")
+
+    try:
+        if not await ton_service.is_nft_owned_by_escrow(deal["nft_address"]):
+            await db.mark_refund_manual_review(deal_code, "Escrow ownership could not be confirmed")
+            raise HTTPException(status_code=409, detail="Не удалось подтвердить владение NFT; сделка отправлена на ручную проверку")
+        tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
+        updated = await db.mark_nft_returned(deal_code, tx_hash)
+        if not updated:
+            await db.mark_refund_manual_review(deal_code, "Transfer submitted but DB finalization failed")
+            raise HTTPException(status_code=409, detail="Перевод отправлен, требуется ручная сверка")
+        await notify_deal_users(updated, f"↩️ <b>NFT по сделке {updated['deal_code']} возвращён продавцу.</b>")
+        return {"deal": serialize_deal(updated)}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A timeout can occur after broadcast; keep the claim closed to prevent duplicate sends.
+        logger.exception("NFT refund requires manual reconciliation for %s", deal_code)
+        await db.mark_refund_manual_review(deal_code, str(exc))
+        raise HTTPException(status_code=502, detail="Результат перевода не подтверждён; сделка отправлена на ручную сверку")
+
+
+@app.post("/api/deals/{deal_code}/messages")
+async def api_send_deal_message(
+    deal_code: str,
+    payload: DealMessageRequest,
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    user_id = int(tg_user["id"])
     deal = await db.get_deal(deal_code)
     if not deal:
         raise HTTPException(status_code=404, detail="Сделка не найдена")
-    if deal.get("seller_id") != user_id:
-        raise HTTPException(status_code=403, detail="Вернуть NFT может только продавец")
-    if deal["status"] not in ("nft_deposited", "awaiting_nft_return"):
-        raise HTTPException(status_code=400, detail="Возврат NFT невозможен на данном этапе")
-
-    owned = await ton_service.is_nft_owned_by_escrow(deal["nft_address"])
-    if not owned:
-        raise HTTPException(status_code=400, detail="NFT не найден на кошельке гаранта")
-
-    tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
-    updated = await db.mark_nft_returned(deal_code, tx_hash)
-    if updated:
-        await notify_deal_users(
-            updated,
-            f"↩️ <b>NFT по сделке {updated['deal_code']} возвращён продавцу.</b>",
-        )
-        return {"deal": serialize_deal(updated)}
-    raise HTTPException(status_code=400, detail="Не удалось обновить статус возврата")
+    if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
+        raise HTTPException(status_code=403, detail="Писать в чат могут только участники сделки")
+    if deal["status"] in ("completed", "cancelled", "refunded"):
+        raise HTTPException(status_code=409, detail="Чат закрыт вместе со сделкой")
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Сообщение не может быть пустым")
+    role = "participant"
+    if user_id == deal.get("seller_id"):
+        role = "seller"
+    elif user_id == deal.get("buyer_id"):
+        role = "buyer"
+    saved = await db.add_deal_message(deal_code, user_id, role, message)
+    await notify_deal_users(
+        deal,
+        f"💬 Новое сообщение от {'продавца' if role == 'seller' else 'покупателя'} "
+        f"по сделке <code>{html_escape(deal['deal_code'])}</code>: "
+        f"{html_escape(message[:300])}",
+    )
+    return {
+        "message": {
+            "id": saved["id"],
+            "sender_id": saved["sender_id"],
+            "sender_role": saved["sender_role"],
+            "message": saved["message"],
+            "created_at": saved["created_at"].isoformat(),
+        }
+    }
 
 
 @app.post("/api/deals/{deal_code}/ai-chat")
@@ -348,15 +418,18 @@ async def api_deal_ai_chat(
     if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
         raise HTTPException(status_code=403, detail="Доступ к чату есть только у участников сделки")
 
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Сообщение не может быть пустым")
     role = "participant"
     if user_id == deal.get("seller_id"):
         role = "seller"
     elif user_id == deal.get("buyer_id"):
         role = "buyer"
 
-    await db.add_deal_message(deal_code, user_id, role, payload.message)
+    await db.add_deal_message(deal_code, user_id, f"{role}_ai", message)
     history = await db.get_deal_messages(deal_code)
-    reply = await ai_service.deal_assistant_reply(deal, history, payload.message)
+    reply = await ai_service.deal_assistant_reply(deal, history, message)
     await db.add_deal_message(deal_code, None, "ai", reply)
     return {"reply": reply}
 
@@ -421,6 +494,16 @@ async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
 async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
     return {"withdrawals": await wallet_service.admin_withdrawals()}
+
+@app.get("/api/admin/chain-payouts")
+async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"payouts": await db.list_chain_payouts_for_review()}
+
+@app.get("/api/admin/refunds")
+async def api_admin_refunds(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user)
+    return {"refunds": await db.list_refunds_for_review()}
 
 
 @app.get("/api/admin/disputes")

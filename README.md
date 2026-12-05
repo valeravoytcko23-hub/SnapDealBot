@@ -27,3 +27,12 @@
    - `TONAPI_KEY`, `ESCROW_MNEMONIC`, `FEE_WALLET`
    - `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
 5. В `@BotFather` пропишите адрес вашего Render-сервиса в настройках кнопки меню / Web App.
+
+
+## Production hardening notes
+
+- Set `WEBAPP_URL` to the exact public Mini App origin. Additional origins can be comma-separated in `CORS_ALLOWED_ORIGINS`; wildcard origins are not accepted.
+- Chain payouts are claimed once and each returned transaction hash is persisted before the next payout step. Interrupted or uncertain payouts are marked for manual reconciliation and are not retried automatically.
+- NFT refunds are claimed atomically. If a chain request has an uncertain outcome, the deal is locked for manual reconciliation rather than risking a duplicate NFT transfer.
+- Never put `ESCROW_MNEMONIC` in source control or logs. Keep mainnet custody and payout automation disabled until wallet custody, testnet flows, and operational recovery have been independently verified.
+- AI output is advisory only and is schema-validated; chain state remains authoritative.

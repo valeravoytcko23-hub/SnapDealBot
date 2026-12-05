@@ -99,11 +99,27 @@ class AIService:
         )
         try:
             res = await self._chat_json(system_prompt, user_prompt)
+            if not isinstance(res, dict):
+                raise ValueError("AI returned a non-object response")
+            score_raw = res.get("risk_score", default_score)
+            if isinstance(score_raw, bool):
+                raise ValueError("AI risk_score must be an integer")
+            score = int(score_raw)
+            if not 0 <= score <= 100:
+                raise ValueError("AI risk_score is outside 0..100")
+            level = str(res.get("risk_level", default_level)).lower()
+            if level not in {"low", "medium", "high"}:
+                raise ValueError("AI risk_level is invalid")
+            summary = str(res.get("summary", default_summary))[:220]
+            flags_raw = res.get("flags", [])
+            if not isinstance(flags_raw, list):
+                raise ValueError("AI flags must be a list")
+            flags = [str(flag)[:120] for flag in flags_raw[:10] if isinstance(flag, (str, int, float))]
             return {
-                "risk_score": int(res.get("risk_score", default_score)),
-                "risk_level": str(res.get("risk_level", default_level)),
-                "summary": str(res.get("summary", default_summary)),
-                "flags": list(res.get("flags", [])),
+                "risk_score": score,
+                "risk_level": level,
+                "summary": summary,
+                "flags": flags,
             }
         except Exception as exc:
             logger.warning("AI NFT analysis fallback: %s", exc)

@@ -1,6 +1,5 @@
 import asyncio
 import logging
-import re
 from decimal import Decimal
 import httpx
 from tonutils.client import TonapiClient
@@ -14,12 +13,16 @@ NANO = Decimal("1000000000")
 
 
 def normalize_ton_address(raw_input: str) -> str:
+    if not isinstance(raw_input, str):
+        raise ValueError("Некорректный TON-адрес")
     text = raw_input.strip()
-    match = re.search(r"(EQ[A-Za-z0-9_-]{46}|UQ[A-Za-z0-9_-]{46}|0:[a-fA-F0-9]{64})", text)
-    if match:
-        text = match.group(1)
-    addr = Address(text)
-    return addr.to_str(is_user_friendly=True, is_bounceable=True)
+    if not text or any(ch.isspace() for ch in text):
+        raise ValueError("Некорректный TON-адрес")
+    try:
+        addr = Address(text)
+        return addr.to_str(is_user_friendly=True, is_bounceable=True)
+    except Exception as exc:
+        raise ValueError("Некорректный TON-адрес") from exc
 
 
 def addresses_equal(addr1: str | None, addr2: str | None) -> bool:
@@ -28,7 +31,7 @@ def addresses_equal(addr1: str | None, addr2: str | None) -> bool:
     try:
         return Address(addr1).to_str(False) == Address(addr2).to_str(False)
     except Exception:
-        return addr1.strip() == addr2.strip()
+        return False
 
 
 class TonService:
@@ -157,11 +160,21 @@ class TonService:
         )
         return str(tx_hash)
 
-    async def execute_atomic_payout(self, deal: dict) -> tuple[str, str, str]:
+    async def execute_atomic_payout(self, deal: dict, on_step=None) -> tuple[str, str, str]:
+        """Send sequential payouts and persist each returned transaction hash before continuing."""
+        fee_amount = Decimal(str(deal["fee_ton"]))
+        fee_destination = ""
+        if fee_amount > 0:
+            if not settings.FEE_WALLET:
+                raise RuntimeError("FEE_WALLET is not configured; refusing to complete a fee-bearing payout")
+            fee_destination = normalize_ton_address(settings.FEE_WALLET)
+
         nft_tx = await self.transfer_nft(
             nft_address=deal["nft_address"],
             destination_wallet=deal["buyer_wallet"],
         )
+        if on_step:
+            await on_step("nft", nft_tx)
         await asyncio.sleep(3)
 
         seller_amount = Decimal(str(deal["price_ton"]))
@@ -170,16 +183,19 @@ class TonService:
             amount_ton=seller_amount,
             comment=f"SnapDeal {deal['deal_code']} payout",
         )
+        if on_step:
+            await on_step("seller", ton_tx)
         await asyncio.sleep(3)
 
-        fee_amount = Decimal(str(deal["fee_ton"]))
         fee_tx = "skipped"
-        if settings.FEE_WALLET and fee_amount > 0:
+        if fee_amount > 0:
             fee_tx = await self.transfer_ton(
-                destination_wallet=settings.FEE_WALLET,
+                destination_wallet=fee_destination,
                 amount_ton=fee_amount,
                 comment=f"SnapDeal {deal['deal_code']} fee",
             )
+        if on_step:
+            await on_step("fee", fee_tx)
 
         return nft_tx, ton_tx, fee_tx
 

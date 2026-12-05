@@ -1,0 +1,45 @@
+import hashlib
+import hmac
+import json
+import time
+import unittest
+from urllib.parse import urlencode
+from unittest.mock import patch
+
+from fastapi import HTTPException
+
+from app.security import verify_telegram_init_data
+
+
+class TelegramInitDataTests(unittest.TestCase):
+    def _signed_init_data(self, user_payload):
+        token = "test-bot-token"
+        values = {
+            "auth_date": str(int(time.time())),
+            "user": json.dumps(user_payload, separators=(",", ":")),
+        }
+        check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
+        secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
+        values["hash"] = hmac.new(secret, check.encode(), hashlib.sha256).hexdigest()
+        return token, urlencode(values)
+
+    def test_accepts_valid_signed_user_payload(self):
+        token, init_data = self._signed_init_data({"id": 12345, "first_name": "Test"})
+        with patch("app.security.settings.BOT_TOKEN", token):
+            user = verify_telegram_init_data(init_data)
+        self.assertEqual(user["id"], 12345)
+
+    def test_rejects_duplicate_fields(self):
+        with patch("app.security.settings.BOT_TOKEN", "test-bot-token"):
+            with self.assertRaises(HTTPException):
+                verify_telegram_init_data("auth_date=1&auth_date=2&hash=deadbeef")
+
+    def test_rejects_non_object_user_payload(self):
+        token, init_data = self._signed_init_data(["not", "a", "user"])
+        with patch("app.security.settings.BOT_TOKEN", token):
+            with self.assertRaises(HTTPException):
+                verify_telegram_init_data(init_data)
+
+
+if __name__ == "__main__":
+    unittest.main()
