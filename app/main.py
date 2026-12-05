@@ -665,6 +665,7 @@ async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depend
         raise HTTPException(status_code=503, detail="Зачисление в mainnet отключено до проверки custody-настроек")
     try:
         await wallet_service.credit_deposit_review(review_id, admin_id)
+        await write_admin_audit(admin_id, "deposit_review_credit", "deposit_review", str(review_id))
         return {"status": "credited"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -675,6 +676,7 @@ async def api_admin_approve_withdrawal(withdrawal_id: int, payload: AdminNoteReq
     admin_id = require_admin(tg_user)
     try:
         await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
+        await write_admin_audit(admin_id, "withdrawal_approve", "withdrawal", str(withdrawal_id), payload.note)
         return {"status": "approved"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -701,6 +703,7 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
     admin_id = require_admin(tg_user)
     try:
         await wallet_service.reject_withdrawal(withdrawal_id, admin_id, payload.note)
+        await write_admin_audit(admin_id, "withdrawal_reject", "withdrawal", str(withdrawal_id), payload.note)
         return {"status": "rejected"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -711,6 +714,7 @@ async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidR
     admin_id = require_admin(tg_user)
     try:
         await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
+        await write_admin_audit(admin_id, "withdrawal_mark_paid", "withdrawal", str(withdrawal_id), payload.tx_hash)
         return {"status": "paid"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -728,6 +732,7 @@ async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRe
     admin_id = require_admin(tg_user)
     try:
         await db.admin_confirm_wallet_nft_sent(deal_code, payload.tx_hash, admin_id)
+        await write_admin_audit(admin_id, "wallet_payout_reconcile", "deal", deal_code, payload.tx_hash)
         return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -738,6 +743,7 @@ async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolu
     admin_id = require_admin(tg_user)
     try:
         await wallet_service.resolve_dispute(dispute_id, admin_id, payload.decision, payload.resolution)
+        await write_admin_audit(admin_id, "dispute_resolve", "dispute", str(dispute_id), payload.resolution)
         return {"status": "resolved", "decision": payload.decision}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
