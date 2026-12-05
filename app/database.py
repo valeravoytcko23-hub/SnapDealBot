@@ -813,4 +813,44 @@ class Database:
             return [dict(r) for r in rows]
 
 
+    async def get_ton_event_checkpoint(self, account_address: str) -> int:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT last_lt FROM ton_event_checkpoints WHERE account_address = $1",
+                account_address,
+            )
+            return int(value or 0)
+
+    async def save_ton_event_checkpoint(self, account_address: str, last_lt: int) -> None:
+        assert self.pool is not None
+        if last_lt < 0:
+            raise ValueError("Invalid TON event logical time")
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO ton_event_checkpoints(account_address, last_lt)
+                VALUES($1, $2)
+                ON CONFLICT(account_address) DO UPDATE
+                SET last_lt = GREATEST(ton_event_checkpoints.last_lt, EXCLUDED.last_lt),
+                    updated_at = NOW()
+                """,
+                account_address,
+                last_lt,
+            )
+
+    async def record_ton_event_processed(self, event_id: str, event_lt: int) -> bool:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            status = await conn.execute(
+                """
+                INSERT INTO ton_processed_events(event_id, event_lt)
+                VALUES($1, $2) ON CONFLICT(event_id) DO NOTHING
+                """,
+                event_id,
+                event_lt,
+            )
+            return status.endswith("1")
+
+
 db = Database()
