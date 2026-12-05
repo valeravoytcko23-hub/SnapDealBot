@@ -394,6 +394,19 @@ class WalletService:
             )
             return dict(row) if row else None
 
+    async def record_withdrawal_submission(self, withdrawal_id: int, tx_hash: str) -> None:
+        if not tx_hash or len(tx_hash.strip()) < 16:
+            raise ValueError("Invalid TON withdrawal transaction hash")
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE wallet_withdrawals SET payout_tx=$2,updated_at=NOW()
+                   WHERE id=$1 AND status='processing' AND payout_tx IS NULL""",
+                withdrawal_id, tx_hash.strip(),
+            )
+            if not result.endswith("1"):
+                raise ValueError("Withdrawal is no longer processing or already has a submitted transaction")
+
     async def mark_withdrawal_manual_review(self, withdrawal_id: int, error: str) -> None:
         pool = self._pool()
         async with pool.acquire() as conn:
@@ -450,7 +463,10 @@ class WalletService:
         async with pool.acquire() as conn:
             result = await conn.execute(
                 """UPDATE wallet_withdrawals SET status='manual_review',
-                   review_note='Воркер перезапустился во время выплаты; проверьте сеть перед повторным действием',
+                   review_note=CASE
+                     WHEN payout_tx IS NULL THEN 'Воркер перезапустился во время выплаты; проверьте сеть перед повторным действием'
+                     ELSE 'Воркер перезапустился после отправки; проверьте TON-транзакцию: ' || payout_tx
+                   END,
                    updated_at=NOW()
                    WHERE status='processing' AND updated_at < NOW()-INTERVAL '10 minutes'"""
             )
