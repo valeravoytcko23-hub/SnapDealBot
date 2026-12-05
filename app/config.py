@@ -29,6 +29,7 @@ class Settings(BaseSettings):
     ADMIN_TG_IDS: str = ""
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
+    MAINNET_CHAIN_EVENT_PROCESSING_ENABLED: bool = False
 
     # Deal price <= threshold: 5% with a 0.5 TON minimum.
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
