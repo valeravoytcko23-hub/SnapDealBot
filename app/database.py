@@ -63,40 +63,44 @@ class Database:
         async with self.pool.acquire() as conn:
             return await conn.fetchval("SELECT wallet_address FROM users WHERE id=$1", user_id)
 
-    async def create_wallet_proof_challenge(self, user_id: int, wallet_address: str, payload: str, domain: str) -> None:
+    async def create_wallet_proof_challenge(self, user_id: int, payload: str, domain: str) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
-            await conn.execute(
-                """
-                INSERT INTO wallet_proof_challenges(user_id, wallet_address, payload, domain, expires_at)
-                VALUES($1, $2, $3, $4, NOW() + INTERVAL '5 minutes')
-                """,
-                user_id, wallet_address, payload, domain,
-            )
+            async with conn.transaction():
+                await conn.execute(
+                    "DELETE FROM wallet_proof_challenges WHERE expires_at < NOW() - INTERVAL '1 day'"
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO wallet_proof_challenges(user_id, payload, domain, expires_at)
+                    VALUES($1, $2, $3, NOW() + INTERVAL '5 minutes')
+                    """,
+                    user_id, payload, domain,
+                )
 
-    async def get_wallet_proof_challenge(self, user_id: int, wallet_address: str, payload: str) -> dict | None:
+    async def get_wallet_proof_challenge(self, user_id: int, payload: str) -> dict | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
                 SELECT * FROM wallet_proof_challenges
-                WHERE user_id=$1 AND wallet_address=$2 AND payload=$3
+                WHERE user_id=$1 AND payload=$2
                   AND consumed_at IS NULL AND expires_at > NOW()
                 """,
-                user_id, wallet_address, payload,
+                user_id, payload,
             )
             return dict(row) if row else None
 
-    async def consume_wallet_proof_challenge(self, user_id: int, wallet_address: str, payload: str) -> bool:
+    async def consume_wallet_proof_challenge(self, user_id: int, payload: str) -> bool:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             result = await conn.execute(
                 """
                 UPDATE wallet_proof_challenges SET consumed_at=NOW()
-                WHERE user_id=$1 AND wallet_address=$2 AND payload=$3
+                WHERE user_id=$1 AND payload=$2
                   AND consumed_at IS NULL AND expires_at > NOW()
                 """,
-                user_id, wallet_address, payload,
+                user_id, payload,
             )
             return result.endswith(" 1")
 
