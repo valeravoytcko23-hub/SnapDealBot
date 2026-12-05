@@ -42,6 +42,8 @@ class AdminPermissionTests(unittest.TestCase):
         settings.ADMIN_TG_IDS = ""
         settings.ADMIN_ROLE_MAP = "{not-json"
         self.assertEqual(_admin_permissions(505), set())
+        settings.ADMIN_ROLE_MAP = '["unexpected-list"]'
+        self.assertEqual(_admin_permissions(505), set())
 
 
 if __name__ == "__main__":
