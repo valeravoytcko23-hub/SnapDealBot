@@ -172,7 +172,7 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(store.await_args.args[3])
         trace_evidence.assert_awaited_once()
         checkpoint.assert_awaited_once_with(
-            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 12, "abcdef"
+            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 12, "ABCDEF"
         )
         credit.assert_awaited_once()
         mark_paid.assert_not_awaited()
@@ -229,11 +229,11 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
 
         attach.assert_awaited_once_with(
             worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64,
-            "abcdef", {}, {"method": "tonapi_trace_structure", "finalized": False},
+            "ABCDEF", {}, {"method": "tonapi_trace_structure", "finalized": False},
             False, "trace_lookup_error"
         )
         checkpoint.assert_awaited_once_with(
-            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 13, "abcdef"
+            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 13, "ABCDEF"
         )
 
 
@@ -321,8 +321,8 @@ class TonHashNormalizationTests(unittest.TestCase):
     def test_hex_hashes_are_lowercased_but_base64_hashes_preserve_case(self):
         from app.ton_service import normalize_ton_hash
 
-        self.assertEqual(normalize_ton_hash("A1B2C3D4"), "a1b2c3d4")
-        self.assertEqual(normalize_ton_hash("0xA1B2C3D4"), "a1b2c3d4")
+        self.assertEqual(normalize_ton_hash("A1B2C3D4" * 8), "a1b2c3d4" * 8)
+        self.assertEqual(normalize_ton_hash("0x" + "A1B2C3D4" * 8), "a1b2c3d4" * 8)
         self.assertEqual(
             normalize_ton_hash("mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg="),
             "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=",
