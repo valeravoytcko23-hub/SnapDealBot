@@ -245,15 +245,15 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
             "transaction": {"success": True, "aborted": False, "out_msgs": []},
             "children": [],
         }
-        with patch.object(worker.ton_service, "_escrow_address", "0:" + "2" * 64), \\
-             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=13)), \\
-             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \\
-             patch("app.worker.extract_escrow_transaction_candidate", return_value={"kind": "native"}), \\
-             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock()), \\
-             patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(return_value=trace)) as fetch_trace, \\
-             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach, \\
-             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()), \\
-             patch.object(worker, "apply_finalized_candidate", new=AsyncMock()), \\
+        with patch.object(worker.ton_service, "_escrow_address", "0:" + "2" * 64), \
+             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=13)), \
+             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \
+             patch("app.worker.extract_escrow_transaction_candidate", return_value={"kind": "native"}), \
+             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock()), \
+             patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(return_value=trace)) as fetch_trace, \
+             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.db, "review_ton_candidate_deal_match", new=AsyncMock()), \
+             patch.object(worker, "apply_finalized_candidate", new=AsyncMock()), \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
             await worker.ingest_low_level_ton_transactions()
 
