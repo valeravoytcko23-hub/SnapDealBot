@@ -119,18 +119,31 @@ class TonService:
             "sale": data.get("sale"),
         }
 
-    async def fetch_escrow_events(self, limit: int = 100) -> list[dict]:
+    async def fetch_escrow_events(
+        self, limit: int = 100, after_lt: int | None = None
+    ) -> list[dict]:
+        """Fetch account events using TONAPI's logical-time pagination.
+
+        The caller persists the last fully processed event LT. A first run starts
+        with the newest page; subsequent runs fetch strictly newer events in
+        ascending order. High-level actions remain a transitional decoder only.
+        """
         if not self.escrow_address or not settings.TONAPI_KEY:
             return []
         url = f"{settings.tonapi_base_url}/v2/accounts/{self.escrow_address}/events"
-        params = {"limit": limit}
+        params = {"limit": min(max(int(limit), 1), 100)}
+        if after_lt is None:
+            params["sort_order"] = "desc"
+        else:
+            params["after_lt"] = int(after_lt)
+            params["sort_order"] = "asc"
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.get(url, params=params, headers=self._headers())
-            if resp.status_code != 200:
-                logger.warning("TonAPI events status %s: %s", resp.status_code, resp.text[:200])
-                return []
+            resp.raise_for_status()
             data = resp.json()
-            return data.get("events") or []
+            if not isinstance(data, dict) or not isinstance(data.get("events"), list):
+                raise RuntimeError("Unexpected TONAPI account-events response")
+            return data["events"]
 
     async def is_nft_owned_by_escrow(self, nft_address: str) -> bool:
         try:
