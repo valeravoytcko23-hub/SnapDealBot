@@ -152,7 +152,8 @@
         <h2>Чат участников сделки</h2>
         <p class="wallet-hint">Обсуждайте условия только здесь. Не отправляйте seed-фразы, коды доступа или приватные ключи.</p>
         <div id="chat-box" class="chat-box" aria-live="polite"></div>
-        <div class="deal-chat-compose">
+        <p id="deal-chat-access-note" class="wallet-hint hidden">Чтобы писать в этот чат, сначала присоединитесь к сделке.</p>
+        <div id="deal-chat-compose" class="deal-chat-compose">
           <input id="deal-message-input" class="input" style="margin-bottom:0;" maxlength="2000" placeholder="Сообщение продавцу или покупателю..." />
           <button type="button" id="btn-deal-message-send" class="btn btn-cyan" style="width:auto; padding:0 14px;">Отправить</button>
         </div>
@@ -161,7 +162,7 @@
         <h2>ИИ-помощник сделки</h2>
         <div class="wallet-hint">ИИ объясняет этапы и риски, но не подтверждает подлинность NFT и не управляет переводами.</div>
         <div id="ai-chat-box" class="chat-box"></div>
-        <div class="deal-chat-compose">
+        <div id="ai-chat-compose" class="deal-chat-compose">
           <input id="ai-chat-input" class="input" style="margin-bottom:0;" placeholder="Спросить ИИ о статусе, рисках или шагах..." />
           <button type="button" id="btn-ai-send" class="btn btn-cyan" style="width:auto; padding:0 14px;">→</button>
         </div>

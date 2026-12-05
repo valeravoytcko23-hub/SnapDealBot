@@ -509,6 +509,11 @@ async function openDealRoom(dealCode) {
     document.getElementById("deal-seller-wallet").title = deal.seller_wallet || "";
     document.getElementById("deal-buyer-wallet").title = deal.buyer_wallet || "";
     renderDealGuide(deal, state.user?.id);
+    const isParticipant = [deal.creator_id, deal.seller_id, deal.buyer_id]
+      .some((participantId) => participantId != null && Number(participantId) === Number(state.user?.id));
+    document.getElementById("deal-chat-compose").classList.toggle("hidden", !isParticipant);
+    document.getElementById("ai-chat-compose").classList.toggle("hidden", !isParticipant);
+    document.getElementById("deal-chat-access-note").classList.toggle("hidden", isParticipant);
     document.getElementById("deal-nft-name").textContent = deal.nft_name;
     document.getElementById("deal-col-name").textContent = deal.nft_collection_name || "TON NFT";
     renderNFTLinks("deal-nft-links", deal.nft_address);
