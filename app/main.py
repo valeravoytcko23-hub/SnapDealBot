@@ -1,4 +1,5 @@
 import logging
+import secrets
 from html import escape as html_escape
 import pathlib
 from urllib.parse import urlsplit
@@ -17,7 +18,8 @@ from app.ton_service import ton_service
 from app.ai_service import ai_service
 from app.bot import notify_deal_users
 from app.wallet_service import wallet_service
-from app.ton_service import normalize_ton_address
+from app.ton_service import normalize_ton_address, addresses_equal
+from app.wallet_proof import verify_ton_connect_proof
 
 logging.basicConfig(
     level=logging.INFO,
@@ -60,8 +62,16 @@ app.add_middleware(
 )
 
 
-class WalletBindRequest(BaseModel):
+class WalletProofChallengeRequest(BaseModel):
     wallet_address: str = Field(..., min_length=10, max_length=128)
+
+
+class WalletProofRequest(BaseModel):
+    wallet_address: str = Field(..., min_length=10, max_length=128)
+    payload: str = Field(..., min_length=20, max_length=256)
+    timestamp: int = Field(..., gt=0)
+    domain: dict
+    signature: str = Field(..., min_length=80, max_length=256)
 
 
 class CreateDealRequest(BaseModel):
@@ -184,14 +194,45 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
     }
 
 
-@app.post("/api/wallet")
-async def api_bind_wallet(payload: WalletBindRequest, tg_user: dict = Depends(get_current_tg_user)):
+@app.post("/api/wallet/proof/challenge")
+async def api_wallet_proof_challenge(payload: WalletProofChallengeRequest, tg_user: dict = Depends(get_current_tg_user)):
     try:
         address = normalize_ton_address(payload.wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    user = await db.set_user_wallet(int(tg_user["id"]), address)
-    return {"user": user}
+    domain = urlsplit(settings.WEBAPP_URL).netloc
+    if not domain:
+        raise HTTPException(status_code=503, detail="TON Connect domain is not configured")
+    challenge = secrets.token_urlsafe(32)
+    await db.create_wallet_proof_challenge(int(tg_user["id"]), address, challenge, domain)
+    return {"proof": {"address": address, "payload": challenge, "domain": domain}}
+
+
+@app.post("/api/wallet/proof/verify")
+async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = Depends(get_current_tg_user)):
+    user_id = int(tg_user["id"])
+    try:
+        address = normalize_ton_address(payload.wallet_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    challenge = await db.get_wallet_proof_challenge(user_id, address, payload.payload)
+    if not challenge:
+        raise HTTPException(status_code=401, detail="Wallet proof challenge is missing, expired or already used")
+    expected_domain = urlsplit(settings.WEBAPP_URL).netloc
+    try:
+        verify_ton_connect_proof(
+            address=address, payload=payload.payload, timestamp=payload.timestamp,
+            domain=payload.domain, expected_domain=expected_domain,
+            signature_b64=payload.signature,
+            public_key_hex=await ton_service.get_wallet_public_key(address),
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=401, detail="TON wallet proof is invalid") from exc
+    if not await db.consume_wallet_proof_challenge(user_id, address, payload.payload):
+        raise HTTPException(status_code=409, detail="Wallet proof challenge was already used")
+    await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
+    user = await db.set_user_wallet(user_id, address)
+    return {"verified": True, "user": user}
 
 
 @app.get("/api/nft/check")
@@ -226,12 +267,10 @@ async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(ge
         nft_info = await ton_service.get_nft_info(nft_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    await db.upsert_user(
-        user_id=user_id,
-        username=tg_user.get("username"),
-        first_name=tg_user.get("first_name"),
-        wallet_address=creator_wallet,
-    )
+    linked_wallet = await db.get_user_wallet(user_id)
+    if not linked_wallet or not addresses_equal(linked_wallet, creator_wallet):
+        raise HTTPException(status_code=403, detail="Сначала подтвердите владение TON-кошельком через TON Connect")
+    await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
 
     ai_res = await ai_service.analyze_nft_and_terms(
         nft_info=nft_info,
@@ -282,12 +321,10 @@ async def api_join_deal(
         wallet_address = normalize_ton_address(payload.wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    await db.upsert_user(
-        user_id=user_id,
-        username=tg_user.get("username"),
-        first_name=tg_user.get("first_name"),
-        wallet_address=wallet_address,
-    )
+    linked_wallet = await db.get_user_wallet(user_id)
+    if not linked_wallet or not addresses_equal(linked_wallet, wallet_address):
+        raise HTTPException(status_code=403, detail="Сначала подтвердите владение TON-кошельком через TON Connect")
+    await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
     try:
         deal = await db.join_deal(deal_code, user_id, wallet_address)
     except ValueError as exc:
