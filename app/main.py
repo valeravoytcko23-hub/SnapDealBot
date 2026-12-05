@@ -373,29 +373,15 @@ async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_
         raise HTTPException(status_code=404, detail="Сделка не найдена")
     if existing.get("seller_id") != user_id:
         raise HTTPException(status_code=403, detail="Вернуть NFT может только продавец")
-
-    deal = await db.claim_nft_refund(deal_code, user_id)
+    deal = await db.request_nft_refund(deal_code, user_id)
     if not deal:
-        raise HTTPException(status_code=409, detail="Возврат уже выполняется или недоступен для этой сделки")
-
-    try:
-        if not await ton_service.is_nft_owned_by_escrow(deal["nft_address"]):
-            await db.mark_refund_manual_review(deal_code, "Escrow ownership could not be confirmed")
-            raise HTTPException(status_code=409, detail="Не удалось подтвердить владение NFT; сделка отправлена на ручную проверку")
-        tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
-        updated = await db.mark_nft_returned(deal_code, tx_hash)
-        if not updated:
-            await db.mark_refund_manual_review(deal_code, "Transfer submitted but DB finalization failed")
-            raise HTTPException(status_code=409, detail="Перевод отправлен, требуется ручная сверка")
-        await notify_deal_users(updated, f"↩️ <b>NFT по сделке {updated['deal_code']} возвращён продавцу.</b>")
-        return {"deal": serialize_deal(updated)}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        # A timeout can occur after broadcast; keep the claim closed to prevent duplicate sends.
-        logger.exception("NFT refund requires manual reconciliation for %s", deal_code)
-        await db.mark_refund_manual_review(deal_code, str(exc))
-        raise HTTPException(status_code=502, detail="Результат перевода не подтверждён; сделка отправлена на ручную сверку")
+        raise HTTPException(status_code=409, detail="Возврат уже запрошен или недоступен для этой сделки")
+    await notify_deal_users(
+        deal,
+        f"↩️ Запрос возврата NFT по сделке {deal['deal_code']} принят. "
+        "Гарант проверит владение и выполнит возврат в фоновом режиме.",
+    )
+    return {"status": "queued", "deal": serialize_deal(deal)}
 
 
 @app.post("/api/deals/{deal_code}/messages")
