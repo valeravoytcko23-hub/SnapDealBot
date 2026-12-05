@@ -161,5 +161,42 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
         mark_paid.assert_not_awaited()
 
 
+
+
+class RawNftNotificationDecoderTests(unittest.TestCase):
+    def test_extracts_only_structurally_complete_ownership_notification(self):
+        from app.ton_service import extract_nft_ownership_notification_candidate
+
+        tx = {
+            "hash": "NFTTX",
+            "lt": "99",
+            "transaction_type": "TransOrd",
+            "success": True,
+            "aborted": False,
+            "raw": "boc",
+            "compute_phase": {"success": True},
+            "action_phase": {"success": True},
+            "in_msg": {
+                "msg_type": "int_msg",
+                "bounced": False,
+                "source": "0:" + "3" * 64,
+                "destination": "0:" + "2" * 64,
+                "op_code": "0x05138d91",
+                "decoded_body": {"prev_owner": "0:" + "1" * 64},
+            },
+        }
+        candidate = extract_nft_ownership_notification_candidate(
+            tx, "0:" + "2" * 64
+        )
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate["kind"], "nft_ownership_assigned")
+        self.assertEqual(candidate["nft_item_address"], "0:" + "3" * 64)
+
+        tx["in_msg"]["decoded_body"] = {}
+        self.assertIsNone(
+            extract_nft_ownership_notification_candidate(tx, "0:" + "2" * 64)
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
