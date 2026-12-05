@@ -545,11 +545,16 @@ async def write_admin_audit(
 ) -> None:
     assert db.pool is not None
     async with db.pool.acquire() as conn:
-        await conn.execute(
-            """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, reason)
-               VALUES($1, $2, $3, $4, $5)""",
-            admin_id, action, target_type, target_id, (reason or "")[:1000],
-        )
+        async with conn.transaction():
+            await conn.execute(
+                "INSERT INTO users(id) VALUES($1) ON CONFLICT(id) DO NOTHING",
+                admin_id,
+            )
+            await conn.execute(
+                """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, reason)
+                   VALUES($1, $2, $3, $4, $5)""",
+                admin_id, action, target_type, target_id, (reason or "")[:1000],
+            )
 
 
 @app.get("/api/admin/users")
