@@ -1,4 +1,5 @@
 from decimal import Decimal, ROUND_UP
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -30,6 +31,47 @@ class Settings(BaseSettings):
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
     TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
+
+    @field_validator(
+        "WALLET_DEPOSIT_FEE_PERCENT",
+        "WALLET_REFERRAL_REWARD_PERCENT",
+        "VIP_SILVER_DISCOUNT_PERCENT",
+        "VIP_GOLD_DISCOUNT_PERCENT",
+        "VIP_PLATINUM_DISCOUNT_PERCENT",
+    )
+    @classmethod
+    def validate_wallet_percentages(cls, value: Decimal) -> Decimal:
+        if not Decimal("0") <= value <= Decimal("100"):
+            raise ValueError("Wallet fee, referral and VIP percentages must be between 0 and 100")
+        return value
+
+    @field_validator("COMMISSION_PERCENT")
+    @classmethod
+    def validate_commission_percent(cls, value: Decimal) -> Decimal:
+        if not Decimal("0") < value <= Decimal("100"):
+            raise ValueError("COMMISSION_PERCENT must be greater than 0 and at most 100")
+        return value
+
+    @field_validator("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON", "MIN_COMMISSION_TON")
+    @classmethod
+    def validate_positive_financial_amounts(cls, value: Decimal) -> Decimal:
+        if value <= 0:
+            raise ValueError("Minimum wallet amounts and minimum commission must be positive")
+        return value
+
+    @field_validator("GAS_RESERVE_TON")
+    @classmethod
+    def validate_gas_reserve(cls, value: Decimal) -> Decimal:
+        if value < 0:
+            raise ValueError("GAS_RESERVE_TON cannot be negative")
+        return value
+
+    @field_validator("STEP_TIMEOUT_MINUTES")
+    @classmethod
+    def validate_step_timeout(cls, value: int) -> int:
+        if value <= 0:
+            raise ValueError("STEP_TIMEOUT_MINUTES must be positive")
+        return value
 
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
     MIN_COMMISSION_TON: Decimal = Decimal("0.2")
