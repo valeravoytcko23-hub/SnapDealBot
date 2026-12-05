@@ -1,6 +1,5 @@
 import unittest
 from contextlib import asynccontextmanager
-from unittest.mock import AsyncMock
 
 from app.database import Database
 
