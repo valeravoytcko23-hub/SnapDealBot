@@ -30,3 +30,8 @@ Important limitation: the current payment/NFT business decoder still consumes TO
 The worker's TON service now also exposes the low-level TONAPI blockchain account-transactions endpoint. It returns transaction records with raw BOC, transaction status, inbound message fields and logical time. A strict pure decoder recognizes only successful, non-aborted ordinary transactions containing a non-bounced internal native-TON message to the escrow account with the standard text-comment opcode and decoded text.
 
 This decoder is deliberately **not wired to credit balances or mark deals paid yet**. Before doing that, controlled Testnet fixtures must confirm the provider's decoded-body representation and raw BOC parsing for real transfers, bounced transfers, malformed comments, NFT transfers and failed traces. Unknown formats must remain uncredited and go to reconciliation. High-level event actions remain the current legacy path until the raw decoder is fully validated and atomically replaces it.
+
+
+## Legacy event decoder safety switch
+
+`TON_HIGH_LEVEL_EVENTS_ENABLED` defaults to `false`. This intentionally pauses financial processing based on TonAPI high-level event actions until the low-level transaction and message decoder has been validated and integrated. It can be enabled only for isolated Testnet experiments; do not enable it on Mainnet. The new low-level reader/decoder is currently an inspection layer and does not credit deposits or mark deals paid.
