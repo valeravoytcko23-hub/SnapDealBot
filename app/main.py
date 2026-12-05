@@ -299,14 +299,20 @@ async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(ge
         nft_info = await ton_service.get_nft_info(nft_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    allowed_collections = {
-        normalize_ton_address(item.strip())
-        for item in settings.NFT_ALLOWED_COLLECTIONS.split(",") if item.strip()
-    }
+    try:
+        allowed_collections = {
+            normalize_ton_address(item.strip())
+            for item in settings.NFT_ALLOWED_COLLECTIONS.split(",") if item.strip()
+        }
+    except ValueError as exc:
+        logger.error("NFT_ALLOWED_COLLECTIONS contains an invalid TON address")
+        raise HTTPException(status_code=503, detail="Список разрешённых NFT-коллекций настроен некорректно") from exc
     collection_address = nft_info.get("collection_address")
-    if allowed_collections and (
-        not collection_address or normalize_ton_address(collection_address) not in allowed_collections
-    ):
+    try:
+        normalized_collection = normalize_ton_address(collection_address) if collection_address else None
+    except ValueError:
+        normalized_collection = None
+    if allowed_collections and normalized_collection not in allowed_collections:
         raise HTTPException(status_code=403, detail="Коллекция NFT не входит в список разрешённых")
     if settings.NFT_REQUIRE_VERIFIED and not nft_info.get("verified"):
         raise HTTPException(status_code=403, detail="NFT не подтверждён как проверенный TONAPI актив")
@@ -587,13 +593,13 @@ async def api_admin_finance_reconciliation(tg_user: dict = Depends(get_current_t
 
 @app.get("/api/admin/audit-log")
 async def api_admin_audit_log(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"events": await wallet_service.admin_audit_log()}
 
 
 @app.get("/api/admin/overview")
 async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"overview": await wallet_service.admin_overview()}
 
 
