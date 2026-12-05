@@ -203,7 +203,7 @@
         <label class="label">TON-адрес получателя</label>
         <input id="wallet-withdraw-address" class="input" placeholder="EQ... или UQ..." />
         <button type="button" id="btn-wallet-withdraw" class="btn btn-gold">📤 Создать заявку на вывод</button>
-        <p class="wallet-hint">Заявка резервирует сумму и проходит ручную проверку администратором. Перевод выполняется оператором после проверки.</p>
+        <p class="wallet-hint">Сумма резервируется до выплаты. После одобрения администратором перевод автоматически отправится только при включённых WALLET_CUSTODY_ENABLED и PAYOUT_AUTOMATION_ENABLED; иначе оператор отправляет его вручную и фиксирует hash.</p>
       </div>
       <div class="card">
         <h2>📜 История баланса</h2>
@@ -220,11 +220,15 @@
       <div id="admin-panel" class="card hidden">
         <h2>🛠️ Админ-панель</h2>
         <div id="admin-overview" class="wallet-mini-grid"></div>
+        <h3>Пополнения на сверке</h3><div id="admin-deposit-reviews" class="wallet-history"></div>
         <h3>Заявки на вывод</h3><div id="admin-withdrawals" class="wallet-history"></div>
         <h3>Внутренние выплаты NFT</h3><div id="admin-payouts" class="wallet-history"></div>
         <h3>On-chain выплаты на сверке</h3><div id="admin-chain-payouts" class="wallet-history"></div>
         <h3>Возвраты NFT на сверке</h3><div id="admin-refunds" class="wallet-history"></div>
         <h3>Открытые споры</h3><div id="admin-disputes" class="wallet-history"></div>
+        <h3>История баланса пользователя</h3>
+        <div class="summary-row"><input id="admin-wallet-user-id" class="input" type="number" min="1" placeholder="Telegram user ID" /><button type="button" id="btn-admin-wallet-history" class="btn btn-ghost">Показать</button></div>
+        <div id="admin-wallet-history" class="wallet-history"></div>
       </div>
     </section>
 
