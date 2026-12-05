@@ -882,7 +882,7 @@ async function loadAdminPanel() {
       const info = document.createElement("span");
       info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status} · ${w.destination_wallet}`;
       row.appendChild(info);
-      if (["pending_review","approved"].includes(w.status)) {
+      if (w.status === "pending_review") {
         const approve = document.createElement("button"); approve.className = "btn btn-gold"; approve.textContent = "Одобрить";
         approve.onclick = async () => {
           if (!window.confirm("Одобрить вывод? При включённой автоматизации TON будет отправлен автоматически.")) return;
