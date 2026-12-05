@@ -49,3 +49,10 @@ The low-level inbox is now polled independently of the legacy high-level event d
 ### NFT notification recognition (review-only)
 
 A second low-level decoder recognizes the TEP-62 `ownership_assigned` notification opcode (`0x05138d91`) when the inbound message is internal, non-bounced, addressed to escrow, and includes a decoded previous-owner address. It records the NFT item contract (message source) and previous owner as a review candidate only. This is not sufficient to release a deal: the worker must separately verify current on-chain NFT ownership, expected seller/deal binding, finalized trace and replay protection before any state transition. Unrecognized or incomplete NFT message bodies remain unclassified.
+
+
+## Trace finality evidence
+
+For every decoded TON or NFT candidate, the worker fetches the low-level trace (`GET /v2/traces/{transaction_hash}`) and event lifecycle metadata (`GET /v2/events/{transaction_hash}`). It reads only `in_progress` and `last_slice_id` from the event response and never uses high-level actions for financial decisions. A recursive validator requires a non-emulated trace, `in_progress=false`, a non-null finalization slice ID, and every transaction in the trace to report `success=true` and `aborted=false`.
+
+The complete trace and lifecycle metadata are stored alongside the raw transaction. This is evidence for later review, not automatic deal approval. Missing provider data, an emulated trace, a failed child, or an unfinished trace must remain unfinalized. Current NFT ownership and exact deal binding still require independent checks.
