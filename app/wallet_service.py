@@ -62,7 +62,7 @@ class WalletService:
             "fee_percent": str(settings.WALLET_DEPOSIT_FEE_PERCENT),
         }
 
-    async def credit_deposit(self, tx_id: str, memo: str, sender: str, gross: Decimal) -> dict | None:
+    async def credit_deposit(self, tx_id: str, memo: str, sender: str, gross: Decimal, allow_credit: bool = True) -> dict | None:
         """Credit only an exact-amount, uniquely matched TON transfer; retain all exceptions for review."""
         pool = self._pool()
         gross = Decimal(gross).quantize(NINE, rounding=ROUND_DOWN)
@@ -85,6 +85,11 @@ class WalletService:
                            VALUES($1,$2,$3,$4,'Не найден платёжный комментарий') ON CONFLICT(chain_tx_id) DO NOTHING""",
                         normalized_memo, tx_id, sender, gross,
                     )
+                    await conn.execute(
+                        """INSERT INTO transactions_log(tx_hash,deal_code,direction,amount_ton,details)
+                           VALUES($1,NULL,'wallet_deposit_review',$2,'unmatched memo') ON CONFLICT(tx_hash) DO NOTHING""",
+                        tx_id, gross,
+                    )
                     return {"status": "manual_review", "reason": "unknown_memo"}
                 if intent["status"] != "pending" or intent["expires_at"] <= datetime.now(timezone.utc):
                     await conn.execute(
@@ -93,6 +98,11 @@ class WalletService:
                            ON CONFLICT(chain_tx_id) DO NOTHING""",
                         intent["id"], normalized_memo, tx_id, sender, gross, intent["expected_ton"],
                     )
+                    await conn.execute(
+                        """INSERT INTO transactions_log(tx_hash,deal_code,direction,amount_ton,details)
+                           VALUES($1,NULL,'wallet_deposit_review',$2,'expired or used intent') ON CONFLICT(tx_hash) DO NOTHING""",
+                        tx_id, gross,
+                    )
                     return {"status": "manual_review", "reason": "expired_or_used"}
                 expected = intent["expected_ton"]
                 if not deposit_amount_matches(gross, Decimal(str(expected)) if expected is not None else None):
@@ -100,13 +110,32 @@ class WalletService:
                         "UPDATE wallet_deposit_intents SET status='under_review' WHERE id=$1",
                         intent["id"],
                     )
+                    reason = "Сумма перевода не совпадает с заявленной" if expected is not None else "У старой заявки не зафиксирована ожидаемая сумма"
                     await conn.execute(
                         """INSERT INTO wallet_deposit_reviews(intent_id,memo,chain_tx_id,sender_wallet,received_ton,expected_ton,reason)
                            VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(chain_tx_id) DO NOTHING""",
-                        intent["id"], normalized_memo, tx_id, sender, gross, expected,
-                        "Сумма перевода не совпадает с заявленной" if expected is not None else "У старой заявки не зафиксирована ожидаемая сумма",
+                        intent["id"], normalized_memo, tx_id, sender, gross, expected, reason,
+                    )
+                    await conn.execute(
+                        """INSERT INTO transactions_log(tx_hash,deal_code,direction,amount_ton,details)
+                           VALUES($1,NULL,'wallet_deposit_review',$2,$3) ON CONFLICT(tx_hash) DO NOTHING""",
+                        tx_id, gross, reason,
                     )
                     return {"status": "manual_review", "reason": "amount_mismatch"}
+                if not allow_credit:
+                    await conn.execute("UPDATE wallet_deposit_intents SET status='under_review' WHERE id=$1", intent["id"])
+                    await conn.execute(
+                        """INSERT INTO wallet_deposit_reviews(intent_id,memo,chain_tx_id,sender_wallet,received_ton,expected_ton,reason)
+                           VALUES($1,$2,$3,$4,$5,$6,'Приём средств отключён для этой сети/окружения')
+                           ON CONFLICT(chain_tx_id) DO NOTHING""",
+                        intent["id"], normalized_memo, tx_id, sender, gross, expected,
+                    )
+                    await conn.execute(
+                        """INSERT INTO transactions_log(tx_hash,deal_code,direction,amount_ton,details)
+                           VALUES($1,NULL,'wallet_deposit_review',$2,'custody disabled') ON CONFLICT(tx_hash) DO NOTHING""",
+                        tx_id, gross,
+                    )
+                    return {"status": "manual_review", "reason": "custody_disabled"}
                 user_id = intent["user_id"]
                 fee, credited = calculate_deposit_credit(gross, settings.WALLET_DEPOSIT_FEE_PERCENT)
                 await conn.execute(
@@ -129,6 +158,11 @@ class WalletService:
                     user_id, credited, "deposit:" + tx_id, tx_id, str(gross), str(fee), sender or "",
                 )
                 await conn.execute("UPDATE wallet_deposit_intents SET status='credited' WHERE id=$1", intent["id"])
+                await conn.execute(
+                    """INSERT INTO transactions_log(tx_hash,deal_code,direction,amount_ton,details)
+                       VALUES($1,NULL,'wallet_deposit',$2,'credited to internal wallet') ON CONFLICT(tx_hash) DO NOTHING""",
+                    tx_id, gross,
+                )
                 return {"status": "credited", "user_id": user_id, "gross_ton": str(gross), "fee_ton": str(fee), "credited_ton": str(credited)}
 
     async def admin_deposit_reviews(self, limit: int = 100) -> list[dict]:
