@@ -815,6 +815,7 @@ async function loadWallet() {
     document.getElementById("wallet-vip").textContent = String(w.vip_tier || "standard").toUpperCase();
     document.getElementById("wallet-vip-info").textContent = `Скидка VIP: ${Number(w.vip_discount_percent || 0)}% · ${w.deals_completed} завершённых сделок · оборот ${Number(w.volume_ton || 0).toFixed(2)} TON`;
     document.getElementById("wallet-deposit-amount").min = w.minimum_deposit_ton || "10";
+    document.getElementById("wallet-withdraw-amount").min = w.minimum_withdraw_ton || "1";
     const history = await api("/api/wallet/history");
     const historyEl = document.getElementById("wallet-history");
     historyEl.innerHTML = "";
