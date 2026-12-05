@@ -292,3 +292,19 @@ ALTER TABLE ton_transaction_inbox
     ADD COLUMN IF NOT EXISTS deal_match_reason TEXT;
 CREATE INDEX IF NOT EXISTS idx_ton_inbox_deal_match
     ON ton_transaction_inbox(network, account, deal_match_status, transaction_lt);
+
+ 
+-- Short-lived, single-use TON Connect ownership challenges.
+CREATE TABLE IF NOT EXISTS wallet_proof_challenges (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    wallet_address TEXT NOT NULL,
+    payload TEXT NOT NULL UNIQUE,
+    domain TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
+    ON wallet_proof_challenges(user_id, wallet_address, expires_at)
+    WHERE consumed_at IS NULL;
