@@ -351,3 +351,17 @@ CREATE TABLE IF NOT EXISTS deal_dispute_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_deal_dispute_messages_dispute_time
     ON deal_dispute_messages(dispute_id, created_at, id);
+
+
+-- Append-only operator audit trail for privileged financial and dispute actions.
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    admin_user_id BIGINT NOT NULL REFERENCES users(id),
+    action VARCHAR(64) NOT NULL,
+    target_type VARCHAR(32) NOT NULL,
+    target_id TEXT NOT NULL,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time ON admin_audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_target ON admin_audit_log(target_type,target_id,created_at DESC);
