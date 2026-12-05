@@ -37,9 +37,14 @@ async def ingest_low_level_ton_transactions() -> None:
             network, escrow_addr, transaction, candidate
         )
         if candidate is not None:
-            trace = await ton_service.fetch_trace(tx_hash)
-            finality = await ton_service.fetch_trace_finality(tx_hash)
-            finalized, reason = validate_finalized_trace(trace, finality)
+            try:
+                trace = await ton_service.fetch_trace(tx_hash)
+                finality = await ton_service.fetch_trace_finality(tx_hash)
+                finalized, reason = validate_finalized_trace(trace, finality)
+            except Exception:
+                logger.exception("Initial TON trace lookup failed for %s; will retry from inbox", tx_hash)
+                trace, finality = {}, {}
+                finalized, reason = False, "trace_lookup_error"
             await db.attach_ton_trace_evidence(
                 network, escrow_addr, tx_hash, trace, finality, finalized, reason
             )
