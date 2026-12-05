@@ -371,5 +371,157 @@ class PendingTraceRefreshTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class ReviewOnlyDealMatchingTests(unittest.IsolatedAsyncioTestCase):
+    class FakeTransaction:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakeConnection:
+        def __init__(self, inbox_row, deal=None, deals=None):
+            self.inbox_row = inbox_row
+            self.deal = deal
+            self.deals = deals or []
+            self.executed = []
+
+        def transaction(self):
+            return ReviewOnlyDealMatchingTests.FakeTransaction()
+
+        async def fetchrow(self, query, *args):
+            if "SELECT decoded_candidate" in query:
+                return self.inbox_row
+            if "SELECT * FROM deals WHERE deal_code" in query:
+                return self.deal
+            raise AssertionError("Unexpected fetchrow query")
+
+        async def fetch(self, query, *args):
+            return self.deals
+
+        async def execute(self, query, *args):
+            self.executed.append((query, args))
+            return "UPDATE 1"
+
+    class FakeAcquire:
+        def __init__(self, connection):
+            self.connection = connection
+        async def __aenter__(self):
+            return self.connection
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class FakePool:
+        def __init__(self, connection):
+            self.connection = connection
+        def acquire(self):
+            return ReviewOnlyDealMatchingTests.FakeAcquire(self.connection)
+
+    async def test_native_payment_requires_exact_buyer_amount_and_code(self):
+        from app.database import Database
+
+        buyer = "0:" + "1" * 64
+        escrow = "0:" + "2" * 64
+        deal = {
+            "deal_code": "SD-ABC123",
+            "status": "nft_deposited",
+            "buyer_wallet": buyer,
+            "total_buyer_ton": Decimal("10.1500"),
+        }
+        candidate = {
+            "kind": "native_ton_transfer",
+            "comment": "SD-ABC123",
+            "sender": buyer,
+            "recipient": escrow,
+            "amount_nano": "10150000000",
+        }
+        connection = self.FakeConnection(
+            {"decoded_candidate": candidate, "trace_is_finalized": True, "nft_owner_verified": False},
+            deal=deal,
+        )
+        database = Database()
+        database.pool = self.FakePool(connection)
+
+        result = await database.review_ton_candidate_deal_match("testnet", escrow, "txhash")
+
+        self.assertEqual(result["deal_match_status"], "matched")
+        self.assertEqual(result["matched_deal_code"], "SD-ABC123")
+        self.assertIn("UPDATE ton_transaction_inbox", connection.executed[-1][0])
+
+    async def test_native_payment_amount_mismatch_is_manual_review(self):
+        from app.database import Database
+
+        buyer = "0:" + "1" * 64
+        escrow = "0:" + "2" * 64
+        deal = {
+            "deal_code": "SD-ABC123",
+            "status": "nft_deposited",
+            "buyer_wallet": buyer,
+            "total_buyer_ton": Decimal("10.1500"),
+        }
+        candidate = {
+            "kind": "native_ton_transfer",
+            "comment": "SD-ABC123",
+            "sender": buyer,
+            "recipient": escrow,
+            "amount_nano": "10149999999",
+        }
+        connection = self.FakeConnection(
+            {"decoded_candidate": candidate, "trace_is_finalized": True, "nft_owner_verified": False},
+            deal=deal,
+        )
+        database = Database()
+        database.pool = self.FakePool(connection)
+
+        result = await database.review_ton_candidate_deal_match("testnet", escrow, "txhash")
+
+        self.assertEqual(result["deal_match_status"], "manual_review")
+        self.assertEqual(result["deal_match_reason"], "exact_amount_mismatch")
+
+    async def test_nft_candidate_requires_escrow_owner_and_seller_match(self):
+        from app.database import Database
+
+        seller = "0:" + "1" * 64
+        nft = "0:" + "3" * 64
+        escrow = "0:" + "2" * 64
+        deal = {
+            "deal_code": "SD-ABC123",
+            "status": "awaiting_nft",
+            "nft_address": nft,
+            "seller_wallet": seller,
+        }
+        candidate = {
+            "kind": "nft_ownership_assigned",
+            "nft_item_address": nft,
+            "previous_owner": seller,
+        }
+        connection = self.FakeConnection(
+            {"decoded_candidate": candidate, "trace_is_finalized": True, "nft_owner_verified": True},
+            deals=[deal],
+        )
+        database = Database()
+        database.pool = self.FakePool(connection)
+
+        result = await database.review_ton_candidate_deal_match("testnet", escrow, "nfttx")
+
+        self.assertEqual(result["deal_match_status"], "matched")
+        self.assertEqual(result["matched_deal_code"], "SD-ABC123")
+
+    async def test_unfinalized_trace_keeps_candidate_pending(self):
+        from app.database import Database
+
+        escrow = "0:" + "2" * 64
+        candidate = {"kind": "native_ton_transfer", "comment": "SD-ABC123"}
+        connection = self.FakeConnection(
+            {"decoded_candidate": candidate, "trace_is_finalized": False, "nft_owner_verified": False}
+        )
+        database = Database()
+        database.pool = self.FakePool(connection)
+
+        result = await database.review_ton_candidate_deal_match("testnet", escrow, "txhash")
+
+        self.assertEqual(result["deal_match_status"], "pending")
+        self.assertEqual(result["deal_match_reason"], "trace_not_finalized")
+
+
 if __name__ == "__main__":
     unittest.main()
