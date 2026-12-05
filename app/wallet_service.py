@@ -486,6 +486,68 @@ class WalletService:
             )
             return result.endswith("1")
 
+    async def add_dispute_message(self, deal_code: str, user_id: int, body: str) -> dict:
+        text = body.strip()
+        if not text or len(text) > 4000:
+            raise ValueError("Сообщение должно содержать от 1 до 4000 символов")
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                dispute = await conn.fetchrow(
+                    """SELECT dd.id,dd.status,d.seller_id,d.buyer_id,d.creator_id
+                       FROM deal_disputes dd JOIN deals d ON d.deal_code=dd.deal_code
+                       WHERE dd.deal_code=$1 FOR UPDATE OF dd,d""",
+                    deal_code.upper(),
+                )
+                if not dispute:
+                    raise ValueError("Спор по этой сделке не найден")
+                if user_id not in (dispute["seller_id"], dispute["buyer_id"], dispute["creator_id"]):
+                    raise PermissionError("Только участник сделки может писать в спор")
+                if dispute["status"] != "open":
+                    raise ValueError("Обсуждение спора закрыто")
+                row = await conn.fetchrow(
+                    """INSERT INTO deal_dispute_messages(dispute_id,sender_id,body)
+                       VALUES($1,$2,$3)
+                       RETURNING id,sender_id,body,created_at""",
+                    dispute["id"], user_id, text,
+                )
+                return {"id": row["id"], "sender_id": row["sender_id"],
+                        "body": row["body"], "created_at": row["created_at"].isoformat()}
+
+    async def list_dispute_messages(self, deal_code: str, user_id: int, is_admin: bool = False) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            dispute = await conn.fetchrow(
+                """SELECT dd.id,dd.status,d.seller_id,d.buyer_id,d.creator_id
+                   FROM deal_disputes dd JOIN deals d ON d.deal_code=dd.deal_code
+                   WHERE dd.deal_code=$1""",
+                deal_code.upper(),
+            )
+            if not dispute:
+                raise ValueError("Спор по этой сделке не найден")
+            if not is_admin and user_id not in (dispute["seller_id"], dispute["buyer_id"], dispute["creator_id"]):
+                raise PermissionError("Только участник сделки может читать спор")
+            rows = await conn.fetch(
+                """SELECT m.id,m.sender_id,u.username,m.body,m.created_at
+                   FROM deal_dispute_messages m JOIN users u ON u.id=m.sender_id
+                   WHERE m.dispute_id=$1 ORDER BY m.created_at,m.id LIMIT 500""",
+                dispute["id"],
+            )
+            return [{"id": r["id"], "sender_id": r["sender_id"], "username": r["username"],
+                     "body": r["body"], "created_at": r["created_at"].isoformat()} for r in rows]
+
+    async def list_admin_dispute_messages(self, dispute_id: int) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT m.id,m.sender_id,u.username,m.body,m.created_at
+                   FROM deal_dispute_messages m JOIN users u ON u.id=m.sender_id
+                   WHERE m.dispute_id=$1 ORDER BY m.created_at,m.id LIMIT 500""",
+                dispute_id,
+            )
+            return [{"id": r["id"], "sender_id": r["sender_id"], "username": r["username"],
+                     "body": r["body"], "created_at": r["created_at"].isoformat()} for r in rows]
+
     async def admin_disputes(self, limit: int = 100) -> list[dict]:
         pool = self._pool()
         async with pool.acquire() as conn:
