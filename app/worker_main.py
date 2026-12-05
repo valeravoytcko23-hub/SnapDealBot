@@ -3,7 +3,6 @@ import logging
 import signal
 
 from app.bot import bot, dp
-from app.config import settings
 from app.database import db
 from app.ton_service import ton_service
 from app.wallet_service import wallet_service
