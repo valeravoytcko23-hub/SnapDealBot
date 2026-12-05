@@ -434,23 +434,62 @@ class WalletService:
             return [{"id":r["id"],"user_id":r["user_id"],"username":r["username"],"amount_ton":str(r["amount_ton"]),
                      "destination_wallet":r["destination_wallet"],"status":r["status"],"created_at":r["created_at"].isoformat()} for r in rows]
 
-    async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> None:
+    async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> dict:
         pool = self._pool()
         async with pool.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow(
+                    """SELECT id,amount_ton,destination_wallet,status FROM wallet_withdrawals
+                       WHERE id=$1 FOR UPDATE""", withdrawal_id,
+                )
+                if not row or row["status"] != "pending_review":
+                    raise ValueError("Заявка не найдена или уже обработана")
+                amount = Decimal(str(row["amount_ton"]))
+                threshold = settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON
+                if amount >= threshold:
+                    await conn.execute(
+                        """INSERT INTO wallet_withdrawal_approvals(withdrawal_id,admin_user_id,note)
+                           VALUES($1,$2,$3) ON CONFLICT(withdrawal_id,admin_user_id) DO NOTHING""",
+                        withdrawal_id, admin_id, note[:500],
+                    )
+                    approvals = await conn.fetch(
+                        """SELECT admin_user_id FROM wallet_withdrawal_approvals
+                           WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
+                    )
+                    admin_ids = [int(item["admin_user_id"]) for item in approvals]
+                    if len(set(admin_ids)) < 2:
+                        await conn.execute(
+                            """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                               VALUES($1,'withdrawal_first_approval','withdrawal',$2,
+                                      jsonb_build_object('amount_ton',$3::text,'threshold_ton',$4::text,'note',$5::text))""",
+                            admin_id, str(withdrawal_id), str(amount), str(threshold), note[:500],
+                        )
+                        return {"status": "awaiting_second_approval", "approvals": len(set(admin_ids)),
+                                "required_approvals": 2, "threshold_ton": str(threshold)}
+                    await conn.execute(
+                        """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,
+                           review_note=$3,updated_at=NOW() WHERE id=$1 AND status='pending_review'""",
+                        withdrawal_id, admin_id, note[:500],
+                    )
+                    await conn.execute(
+                        """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                           VALUES($1,'withdrawal_second_approval','withdrawal',$2,
+                                  jsonb_build_object('amount_ton',$3::text,'approving_admins',$4::jsonb))""",
+                        admin_id, str(withdrawal_id), str(amount), __import__("json").dumps(admin_ids),
+                    )
+                    return {"status": "approved", "approvals": 2, "required_approvals": 2}
+                await conn.execute(
                     """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,review_note=$3,updated_at=NOW()
-                       WHERE id=$1 AND status='pending_review' RETURNING id,amount_ton,destination_wallet""",
+                       WHERE id=$1 AND status='pending_review'""",
                     withdrawal_id, admin_id, note[:500],
                 )
-                if not row:
-                    raise ValueError("Заявка не найдена или уже обработана")
                 await conn.execute(
                     """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
                        VALUES($1,'approve_withdrawal','withdrawal',$2,
                               jsonb_build_object('amount_ton',$3::text,'destination_wallet',$4::text,'note',$5::text))""",
-                    admin_id, str(withdrawal_id), str(row["amount_ton"]), row["destination_wallet"], note[:500],
+                    admin_id, str(withdrawal_id), str(amount), row["destination_wallet"], note[:500],
                 )
+                return {"status": "approved", "approvals": 1, "required_approvals": 1}
 
     async def list_approved_withdrawals(self, limit: int = 20) -> list[dict]:
         pool = self._pool()
