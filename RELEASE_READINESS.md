@@ -1,0 +1,38 @@
+# SnapDeal 2.0 release readiness
+
+## Current decision
+
+**Do not merge this branch into `main` or deploy it to the existing Render production service yet.** The branch contains a safer runtime split and a review-only TON evidence pipeline, but it is not a production-ready escrow release.
+
+## Verified in the repository
+
+- The web process no longer starts Telegram polling or blockchain watcher jobs.
+- A dedicated worker entrypoint owns Telegram polling and blockchain monitoring.
+- TON network defaults to Testnet; custody and payout automation default to disabled.
+- Low-level account transactions are durably ingested into a review-only inbox with transaction hash / logical-time idempotency.
+- Native TON and TEP-62 NFT ownership notifications are decoded as candidates, not as payment approvals.
+- Trace validation follows TonAPI's documented structural finality conditions and rejects missing fields, emulation, failed transactions, and unresolved internal messages.
+- Current NFT owner is checked independently.
+- Candidate-to-deal matching is review-only and requires exact deal code, buyer, recipient, exact nanotons amount, NFT item, seller, trace finality, and escrow ownership evidence.
+- The worker does not credit balances or transition deals from this new low-level inbox path.
+
+## Production blockers
+
+1. **Worker service is not provisioned.** The Render blueprint defines a Starter background worker. The existing Render production service is a Free web service with auto-deploy from `main`. Merging the runtime split without provisioning the worker would stop the web process from polling Telegram and scanning the chain. Provisioning the worker incurs a recurring charge and requires explicit approval.
+2. **No production migration rehearsal.** The new inbox / checkpoint columns and tables are added idempotently through `schema.sql`, but have not been exercised against a disposable PostgreSQL instance or a copy of the production schema.
+3. **No live Testnet integration evidence.** Unit tests mock TONAPI responses. Before any financial transition is enabled, capture and validate real Testnet transaction, trace, NFT ownership, and pagination payloads, including provider errors and delayed indexing.
+4. **No automatic settlement path from the new inbox.** This is intentional. The evidence matcher only records review results. A separately designed, idempotent state transition and reconciliation workflow is still required.
+5. **Payouts are not atomic.** NFT, seller TON, and fee transfers are sequential blockchain operations. Returned submission hashes do not alone prove final settlement. A payout state machine must reconcile each on-chain transfer and support partial failure / manual recovery.
+6. **Mainnet is not approved.** Wallet custody, payout automation, secrets, fee wallet, operational monitoring, incident response, and an independent smart-contract / transaction-flow review remain release gates.
+
+## Required gates before merging to the production-connected `main`
+
+- Approve and provision the paid Render worker, then verify web and worker health independently.
+- Run database migration tests against PostgreSQL and confirm startup is backward-compatible.
+- Validate the TONAPI response schemas and pagination behavior with real Testnet fixtures.
+- Complete an end-to-end Testnet deal lifecycle with two independent wallets and NFT ownership checks.
+- Implement and test idempotent deal state transitions and payout reconciliation.
+- Confirm Render service configuration, environment variables, health checks, rollback procedure, and alerting.
+- Obtain an independent security review before enabling custody or Mainnet payouts.
+
+Until these gates pass, keep this branch separate from `main`. A green unit-test workflow is necessary but is not a production security audit.
