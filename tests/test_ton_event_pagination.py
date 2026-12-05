@@ -288,6 +288,44 @@ class RawNftNotificationDecoderTests(unittest.TestCase):
 
 
 
+class TonHashNormalizationTests(unittest.TestCase):
+    def test_hex_hashes_are_lowercased_but_base64_hashes_preserve_case(self):
+        from app.ton_service import normalize_ton_hash
+
+        self.assertEqual(normalize_ton_hash("A1B2C3D4"), "a1b2c3d4")
+        self.assertEqual(normalize_ton_hash("0xA1B2C3D4"), "a1b2c3d4")
+        self.assertEqual(
+            normalize_ton_hash("mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg="),
+            "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=",
+        )
+        self.assertEqual(normalize_ton_hash(None), "")
+
+    def test_base64_message_hash_linkage_is_case_sensitive(self):
+        message_hash = "AbCdEf0123456789+/=="
+        trace = {
+            "emulated": False,
+            "transaction": {
+                "success": True, "aborted": False,
+                "out_msgs": [{"msg_type": "int_msg", "hash": message_hash, "bounced": False}],
+            },
+            "children": [{
+                "emulated": False,
+                "transaction": {
+                    "success": True, "aborted": False,
+                    "in_msg": {"hash": message_hash},
+                    "out_msgs": [],
+                },
+                "children": [],
+            }],
+        }
+        self.assertEqual(validate_finalized_trace(trace), (True, "finalized"))
+        trace["children"][0]["transaction"]["in_msg"]["hash"] = message_hash.swapcase()
+        self.assertEqual(
+            validate_finalized_trace(trace),
+            (False, "trace_has_pending_internal_messages"),
+        )
+
+
 class TraceFinalityValidationTests(unittest.TestCase):
     def setUp(self):
         self.trace = {
