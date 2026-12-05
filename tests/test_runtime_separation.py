@@ -23,6 +23,14 @@ class RuntimeSeparationTests(unittest.TestCase):
         self.assertNotIn("watcher_loop", referenced_names)
         self.assertNotIn("dp", referenced_names)
         self.assertNotIn("bot", referenced_names)
+        self.assertNotIn("init_wallet", referenced_names)
+
+    def test_api_wallet_address_is_public_config_not_lazy_signer_init(self):
+        tree = self._tree("app/ton_service.py")
+        service = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "TonService")
+        escrow_property = next(node for node in service.body if isinstance(node, ast.FunctionDef) and node.name == "escrow_address")
+        names = {node.id for node in ast.walk(escrow_property) if isinstance(node, ast.Name)}
+        self.assertNotIn("init_wallet", names)
 
     def test_dedicated_worker_owns_background_consumers(self):
         tree = self._tree("app/worker_main.py")
