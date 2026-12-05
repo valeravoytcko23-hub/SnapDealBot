@@ -214,7 +214,11 @@ class TonService:
             words = settings.ESCROW_MNEMONIC.strip().split()
             wallet, _, _, _ = WalletV4R2.from_mnemonic(self._client, words)
             self._wallet = wallet
-            self._escrow_address = wallet.address.to_str(is_user_friendly=True, is_bounceable=False)
+            derived_address = wallet.address.to_str(is_user_friendly=True, is_bounceable=False)
+            if settings.ESCROW_ADDRESS and not addresses_equal(settings.ESCROW_ADDRESS, derived_address):
+                self._wallet = None
+                raise RuntimeError("ESCROW_ADDRESS does not match ESCROW_MNEMONIC-derived wallet")
+            self._escrow_address = derived_address
             logger.info("Escrow wallet initialized: %s", self._escrow_address)
         else:
             logger.warning("ESCROW_MNEMONIC is empty — payouts disabled until configured")
@@ -222,9 +226,9 @@ class TonService:
 
     @property
     def escrow_address(self) -> str:
-        if not self._escrow_address and settings.ESCROW_MNEMONIC:
-            self.init_wallet()
-        return self._escrow_address
+        # The API process may read the public address but must never derive or
+        # instantiate the signing wallet from ESCROW_MNEMONIC.
+        return self._escrow_address or settings.ESCROW_ADDRESS
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
