@@ -510,6 +510,7 @@ class Database:
                         fee_payout_tx = $4,
                         updated_at = NOW()
                     WHERE deal_code = $1 AND status = 'paid'
+                      AND payment_source = 'chain' AND payout_state = 'fee_paid'
                     RETURNING *;
                     """,
                     deal_code,
