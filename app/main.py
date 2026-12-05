@@ -189,6 +189,8 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
             "escrow_wallet": ton_service.escrow_address,
             "commission_percent": str(settings.COMMISSION_PERCENT),
             "min_commission_ton": str(settings.MIN_COMMISSION_TON),
+            "large_deal_commission_threshold_ton": str(settings.LARGE_DEAL_COMMISSION_THRESHOLD_TON),
+            "large_deal_commission_percent": str(settings.LARGE_DEAL_COMMISSION_PERCENT),
             "gas_reserve_ton": str(settings.GAS_RESERVE_TON),
             "step_timeout_minutes": settings.STEP_TIMEOUT_MINUTES,
             "bot_username": settings.BOT_USERNAME,
