@@ -39,6 +39,12 @@ class FinancialConfigurationTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             Settings(_env_file=None, WALLET_CUSTODY_ENABLED=True)
 
+    def test_role_map_and_nft_policy_defaults_are_safe(self):
+        settings = Settings(_env_file=None)
+        self.assertEqual(settings.ADMIN_ROLE_MAP, "{}")
+        self.assertEqual(settings.NFT_ALLOWED_COLLECTIONS, "")
+        self.assertFalse(settings.NFT_REQUIRE_VERIFIED)
+
     def test_default_financial_configuration_is_valid(self):
         settings = Settings(_env_file=None)
         self.assertEqual(settings.WALLET_DEPOSIT_FEE_PERCENT, Decimal("0.5"))
