@@ -1019,13 +1019,13 @@ async function loadAdminPanel() {
     withdrawals.withdrawals.forEach((w) => {
       const row = document.createElement("div"); row.className = "wallet-history-row";
       const info = document.createElement("span");
-      info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status} · ${w.destination_wallet}`;
+      info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status}${Number(w.approval_count) > 0 ? ` · подтверждения: ${w.approval_count}/2` : ""} · ${w.destination_wallet}`;
       row.appendChild(info);
       if (w.status === "pending_review") {
         const approve = document.createElement("button"); approve.className = "btn btn-gold"; approve.textContent = "Одобрить";
         approve.onclick = async () => {
           if (!window.confirm("Одобрить вывод? При включённой автоматизации TON будет отправлен автоматически.")) return;
-          try { await api(`/api/admin/withdrawals/${w.id}/approve`,{method:"POST",body:JSON.stringify({note:"Одобрено администратором"})}); showToast("Заявка одобрена"); loadWallet(); }
+          try { const result = await api(`/api/admin/withdrawals/${w.id}/approve`,{method:"POST",body:JSON.stringify({note:"Одобрено администратором"})}); showToast(result.status === "awaiting_second_approval" ? "Первое подтверждение записано. Требуется другой администратор." : "Заявка одобрена"); loadWallet(); }
           catch(e){showToast(e.message);}
         };
         row.appendChild(approve);
