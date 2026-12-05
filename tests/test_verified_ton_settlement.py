@@ -17,8 +17,9 @@ class FakeTransaction:
 
 
 class FakeConnection:
-    def __init__(self, evidence, deal, updated):
+    def __init__(self, evidence, deal, updated, existing_tx=None):
         self.rows = [evidence, deal, updated]
+        self.existing_tx = existing_tx
         self.executed = []
 
     def transaction(self):
@@ -28,7 +29,7 @@ class FakeConnection:
         return self.rows.pop(0)
 
     async def fetchval(self, *_args):
-        return None
+        return self.existing_tx
 
     async def execute(self, *args):
         self.executed.append(args)
@@ -110,6 +111,69 @@ class VerifiedTonSettlementTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["kind"], "native_ton_transfer")
         self.assertEqual(result["deal"]["status"], "paid")
         self.assertEqual(len(connection.executed), 2)
+
+
+    async def test_exact_payment_amount_mismatch_does_not_advance_deal(self):
+        buyer, escrow = address("4"), address("5")
+        evidence = {
+            "trace_is_finalized": True,
+            "deal_match_status": "matched",
+            "matched_deal_code": "SD-ABC123",
+            "decoded_candidate": {
+                "kind": "native_ton_transfer",
+                "sender": buyer,
+                "recipient": escrow,
+                "amount_nano": "10149999999",
+            },
+            "nft_owner_verified": False,
+            "transaction_hash": "underpaid-tx",
+            "account": escrow,
+        }
+        deal = {
+            "deal_code": "SD-ABC123",
+            "status": "nft_deposited",
+            "buyer_wallet": buyer,
+            "total_buyer_ton": "10.15",
+        }
+        connection = FakeConnection(evidence, deal, None)
+        database = Database()
+        database.pool = FakePool(connection)
+
+        result = await database.apply_verified_ton_candidate("testnet", escrow, "underpaid-tx")
+
+        self.assertIsNone(result)
+        self.assertEqual(connection.executed, [])
+
+    async def test_duplicate_transaction_hash_is_not_applied_twice(self):
+        buyer, escrow = address("4"), address("5")
+        evidence = {
+            "trace_is_finalized": True,
+            "deal_match_status": "matched",
+            "matched_deal_code": "SD-ABC123",
+            "decoded_candidate": {
+                "kind": "native_ton_transfer",
+                "sender": buyer,
+                "recipient": escrow,
+                "amount_nano": "10150000000",
+            },
+            "nft_owner_verified": False,
+            "transaction_hash": "already-used-tx",
+            "account": escrow,
+        }
+        deal = {
+            "deal_code": "SD-ABC123",
+            "status": "nft_deposited",
+            "buyer_wallet": buyer,
+            "total_buyer_ton": "10.15",
+        }
+        connection = FakeConnection(evidence, deal, None, existing_tx=1)
+        database = Database()
+        database.pool = FakePool(connection)
+
+        result = await database.apply_verified_ton_candidate("testnet", escrow, "already-used-tx")
+
+        self.assertIsNone(result)
+        self.assertEqual(connection.executed, [])
 
     async def test_unfinalized_or_unmatched_evidence_has_no_side_effects(self):
         evidence = {
