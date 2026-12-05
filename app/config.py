@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     BOT_USERNAME: str = "SnapDealBot"
     WEBAPP_URL: str = "http://localhost:8000"
     CORS_ALLOWED_ORIGINS: str = ""
+    # Preserve the existing one-day acceptance window unless deployment config overrides it.
+    TELEGRAM_INIT_DATA_MAX_AGE_SECONDS: int = 86400
 
     DATABASE_URL: str = ""
 
