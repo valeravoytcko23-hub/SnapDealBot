@@ -847,7 +847,8 @@ class Database:
                     OR trace_review_reason IN (
                       'trace_still_in_progress',
                       'trace_not_finalized',
-                      'missing_finality_metadata'
+                      'missing_finality_metadata',
+                      'trace_lookup_error'
                     )
                   )
                 ORDER BY transaction_lt ASC
