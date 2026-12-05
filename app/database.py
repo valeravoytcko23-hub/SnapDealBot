@@ -808,6 +808,27 @@ class Database:
             )
             return result.endswith("1")
 
+    async def attach_ton_trace_evidence(
+        self, network: str, account: str, transaction_hash: str,
+        trace: dict, finality: dict, is_finalized: bool, reason: str
+    ) -> None:
+        """Attach provider trace evidence without changing review status or balances."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ton_transaction_inbox
+                SET trace_snapshot=$4::jsonb,
+                    trace_finality=$5::jsonb,
+                    trace_is_finalized=$6,
+                    trace_review_reason=$7
+                WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                """,
+                network.lower(), account, transaction_hash.lower(),
+                json.dumps(trace, default=str), json.dumps(finality, default=str),
+                bool(is_finalized), reason,
+            )
+
     async def get_ton_transaction_cursor(self, network: str, account: str) -> int | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
