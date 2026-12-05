@@ -4,13 +4,41 @@ import re
 from decimal import Decimal
 from app.config import settings
 from app.database import db
-from app.ton_service import ton_service, addresses_equal, normalize_ton_address, NANO
+from app.ton_service import (
+    ton_service, addresses_equal, normalize_ton_address, NANO,
+    extract_native_ton_transfer_candidate,
+)
 from app.bot import notify_deal_users
 from app.wallet_service import wallet_service
 
 logger = logging.getLogger("snapdeal.worker")
 
 DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
+
+
+async def ingest_low_level_ton_transactions() -> None:
+    """Persist low-level TON transactions for review without financial side effects."""
+    escrow_addr = ton_service.escrow_address
+    if not escrow_addr:
+        return
+    network = settings.TON_NETWORK.lower()
+    cursor = await db.get_ton_transaction_cursor(network, escrow_addr)
+    transactions = await ton_service.fetch_escrow_transactions(
+        limit=100, after_lt=cursor
+    )
+    if cursor is None:
+        transactions = list(reversed(transactions))
+
+    for transaction in transactions:
+        tx_lt = int(transaction["lt"])
+        tx_hash = str(transaction["hash"]).lower()
+        candidate = extract_native_ton_transfer_candidate(transaction, escrow_addr)
+        await db.store_ton_transaction_candidate(
+            network, escrow_addr, transaction, candidate
+        )
+        await db.mark_ton_transaction_ingested(
+            network, escrow_addr, tx_lt, tx_hash
+        )
 
 
 async def process_blockchain_events() -> None:
@@ -258,6 +286,7 @@ async def watcher_loop(stop_event: asyncio.Event) -> None:
     logger.info("Blockchain watcher started")
     while not stop_event.is_set():
         try:
+            await ingest_low_level_ton_transactions()
             await process_blockchain_events()
             await process_wallet_payout_jobs()
             await process_wallet_withdrawal_jobs()
