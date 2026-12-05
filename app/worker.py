@@ -5,7 +5,7 @@ from decimal import Decimal
 from app.config import settings
 from app.database import db
 from app.ton_service import (
-    ton_service, addresses_equal, normalize_ton_address, NANO,
+    ton_service, addresses_equal, normalize_ton_address, normalize_ton_hash, NANO,
     extract_escrow_transaction_candidate, validate_finalized_trace,
 )
 from app.bot import notify_deal_users
@@ -116,7 +116,7 @@ async def ingest_low_level_ton_transactions() -> None:
 
     for transaction in transactions:
         tx_lt = int(transaction["lt"])
-        tx_hash = str(transaction["hash"]).lower()
+        tx_hash = normalize_ton_hash(transaction["hash"])
         candidate = extract_escrow_transaction_candidate(transaction, escrow_addr)
         await db.store_ton_transaction_candidate(
             network, escrow_addr, transaction, candidate
@@ -154,7 +154,7 @@ async def refresh_pending_ton_trace_evidence() -> None:
     network = settings.TON_NETWORK.lower()
     rows = await db.get_ton_candidates_needing_trace_refresh(network, escrow_addr, limit=50)
     for row in rows:
-        tx_hash = str(row["transaction_hash"]).lower()
+        tx_hash = normalize_ton_hash(row["transaction_hash"])
         try:
             trace = await ton_service.fetch_trace(tx_hash)
             finalized, reason = validate_finalized_trace(trace)
