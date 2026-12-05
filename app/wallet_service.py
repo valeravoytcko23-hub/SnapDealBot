@@ -575,18 +575,21 @@ class WalletService:
                     allowed = row["status"] == "manual_review" or (row["status"] == "approved" and not automation_enabled)
                     if allowed and admin_id is not None and Decimal(str(row["amount_ton"])) >= settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON:
                         approvals = await conn.fetch(
-                            """SELECT admin_user_id FROM wallet_withdrawal_approvals
+                            """SELECT admin_user_id,tx_hash FROM wallet_withdrawal_approvals
                                WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
                         )
+                        expected_hashes = {str(item["tx_hash"]).strip() for item in approvals if item["tx_hash"]}
+                        if expected_hashes and expected_hashes != {tx_hash.strip()}:
+                            raise ValueError("Hash транзакции не совпадает с первым подтверждением")
                         admin_ids = {int(item["admin_user_id"]) for item in approvals}
                         if len(admin_ids) < 2:
                             await conn.execute(
-                                """INSERT INTO wallet_withdrawal_approvals(withdrawal_id,admin_user_id,note)
-                                   VALUES($1,$2,$3) ON CONFLICT(withdrawal_id,admin_user_id) DO NOTHING""",
-                                withdrawal_id, admin_id, "Подтверждение ручной фиксации выплаты",
+                                """INSERT INTO wallet_withdrawal_approvals(withdrawal_id,admin_user_id,note,tx_hash)
+                                   VALUES($1,$2,$3,$4) ON CONFLICT(withdrawal_id,admin_user_id) DO NOTHING""",
+                                withdrawal_id, admin_id, "Подтверждение ручной фиксации выплаты", tx_hash.strip(),
                             )
                             approvals = await conn.fetch(
-                                """SELECT admin_user_id FROM wallet_withdrawal_approvals
+                                """SELECT admin_user_id,tx_hash FROM wallet_withdrawal_approvals
                                    WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
                             )
                             admin_ids = {int(item["admin_user_id"]) for item in approvals}
