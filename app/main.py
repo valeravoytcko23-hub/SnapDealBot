@@ -280,7 +280,6 @@ async def api_join_deal(
     user_id = int(tg_user["id"])
     try:
         wallet_address = normalize_ton_address(payload.wallet_address)
-        deal = await db.join_deal(deal_code, user_id, wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     await db.upsert_user(
