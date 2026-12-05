@@ -61,7 +61,7 @@ class Database:
     async def get_user_wallet(self, user_id: int) -> str | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
-            return await conn.fetchval("SELECT wallet_address FROM users WHERE id=$1", user_id)
+            return await conn.fetchval("SELECT wallet_address FROM users WHERE id=$1 AND wallet_verified=TRUE", user_id)
 
     async def create_wallet_proof_challenge(self, user_id: int, payload: str, domain: str) -> None:
         assert self.pool is not None
@@ -110,7 +110,7 @@ class Database:
             row = await conn.fetchrow(
                 """
                 UPDATE users
-                SET wallet_address = $2, updated_at = NOW()
+                SET wallet_address = $2, wallet_verified = TRUE, updated_at = NOW()
                 WHERE id = $1
                 RETURNING *;
                 """,
