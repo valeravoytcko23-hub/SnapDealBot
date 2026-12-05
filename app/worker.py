@@ -16,6 +16,26 @@ logger = logging.getLogger("snapdeal.worker")
 DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
+async def apply_finalized_candidate(network: str, account: str, transaction_hash: str) -> None:
+    result = await db.apply_verified_ton_candidate(network, account, transaction_hash)
+    if not result:
+        return
+    deal = result["deal"]
+    if result["kind"] == "nft_ownership_assigned":
+        message = (
+            f"✅ <b>NFT получен гарантом!</b>\n\n"
+            f"Сделка: <code>{deal['deal_code']}</code>\n"
+            f"Актив: <b>{deal['nft_name']}</b>\n"
+            f"Покупателю доступна оплата {deal['total_buyer_ton']} TON."
+        )
+    else:
+        message = (
+            f"💰 <b>Оплата по сделке {deal['deal_code']} подтверждена!</b>\n"
+            "Запрос на передачу NFT и выплату продавцу поставлен в очередь."
+        )
+    await notify_deal_users(deal, message)
+
+
 async def verify_nft_candidate_owner(
     network: str, account: str, transaction_hash: str,
     nft_address: str, escrow_address: str
@@ -33,6 +53,7 @@ async def verify_nft_candidate_owner(
         network, account, transaction_hash, current_owner, verified, reason
     )
     await db.review_ton_candidate_deal_match(network, account, transaction_hash)
+    await apply_finalized_candidate(network, account, transaction_hash)
 
 
 async def refresh_pending_nft_owner_evidence() -> None:
@@ -95,6 +116,7 @@ async def ingest_low_level_ton_transactions() -> None:
                 )
             else:
                 await db.review_ton_candidate_deal_match(network, escrow_addr, tx_hash)
+                await apply_finalized_candidate(network, escrow_addr, tx_hash)
         await db.mark_ton_transaction_ingested(
             network, escrow_addr, tx_lt, tx_hash
         )
@@ -117,6 +139,7 @@ async def refresh_pending_ton_trace_evidence() -> None:
                 network, escrow_addr, tx_hash, trace, trace_evidence, finalized, reason
             )
             await db.review_ton_candidate_deal_match(network, escrow_addr, tx_hash)
+            await apply_finalized_candidate(network, escrow_addr, tx_hash)
         except Exception:
             logger.exception("Unable to refresh TON trace evidence for %s", tx_hash)
 
@@ -297,6 +320,84 @@ async def process_blockchain_events() -> None:
 
 
 
+async def process_chain_payout_jobs() -> None:
+    """Process only pending chain payouts; ambiguous sends remain manual-review-only."""
+    if settings.TON_NETWORK.lower() != "testnet" and not (
+        settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED
+    ):
+        return
+    jobs = await db.list_chain_payouts_for_review(limit=30)
+    for job in jobs:
+        deal_code = job["deal_code"]
+        if job.get("payout_state") != "pending":
+            continue
+        claimed = await db.claim_chain_payout(deal_code)
+        if not claimed:
+            continue
+        async def persist_payout_step(step: str, tx_hash: str) -> None:
+            await db.record_chain_payout_step(deal_code, step, tx_hash)
+        try:
+            nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(
+                claimed, on_step=persist_payout_step
+            )
+            completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
+            if completed:
+                await notify_deal_users(
+                    completed,
+                    f"🎉 <b>Сделка {deal_code} успешно завершена!</b>\n\n"
+                    f"• NFT передан покупателю\n"
+                    f"• {completed['price_ton']} TON отправлено продавцу",
+                )
+            else:
+                await db.mark_chain_payout_manual_review(
+                    deal_code, "All payout sends returned but deal finalization did not commit"
+                )
+        except Exception as exc:
+            logger.exception("Chain payout needs manual reconciliation for %s", deal_code)
+            await db.mark_chain_payout_manual_review(deal_code, str(exc))
+            await notify_deal_users(
+                claimed,
+                f"⚠️ Выплата по сделке {deal_code} требует ручной сверки. "
+                "Не повторяйте перевод вручную до проверки транзакций.",
+            )
+
+
+async def process_nft_refund_jobs() -> None:
+    """Broadcast queued NFT returns from the isolated worker, never from HTTP."""
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
+        return
+    jobs = await db.list_pending_nft_refunds(limit=20)
+    for job in jobs:
+        deal_code = job["deal_code"]
+        claimed = await db.claim_nft_refund_job(deal_code)
+        if not claimed:
+            continue
+        try:
+            if not await ton_service.is_nft_owned_by_escrow(claimed["nft_address"]):
+                raise RuntimeError("Escrow NFT ownership could not be verified before refund")
+            tx_hash = await ton_service.transfer_nft(
+                claimed["nft_address"], claimed["seller_wallet"]
+            )
+            await asyncio.sleep(4)
+            nft_info = await ton_service.get_nft_info(claimed["nft_address"])
+            if not addresses_equal(nft_info.get("owner_address"), claimed["seller_wallet"]):
+                raise RuntimeError("Refund was submitted but seller ownership is not yet confirmed")
+            updated = await db.mark_nft_returned(deal_code, tx_hash)
+            if not updated:
+                raise RuntimeError("Refund transaction was sent but DB finalization failed")
+            await notify_deal_users(
+                updated, f"↩️ <b>NFT по сделке {deal_code} возвращён продавцу.</b>"
+            )
+        except Exception as exc:
+            logger.exception("NFT refund requires manual review for %s", deal_code)
+            await db.mark_refund_manual_review(deal_code, str(exc))
+            await notify_deal_users(
+                claimed,
+                f"⚠️ Возврат NFT по сделке {deal_code} требует ручной проверки. "
+                "Повторная отправка автоматически не выполняется.",
+            )
+
+
 async def process_wallet_payout_jobs() -> None:
     if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
@@ -370,6 +471,8 @@ async def watcher_loop(stop_event: asyncio.Event) -> None:
             await refresh_pending_ton_trace_evidence()
             await refresh_pending_nft_owner_evidence()
             await process_blockchain_events()
+            await process_chain_payout_jobs()
+            await process_nft_refund_jobs()
             await process_wallet_payout_jobs()
             await process_wallet_withdrawal_jobs()
             expired_deals = await db.cancel_or_expire_deals()
