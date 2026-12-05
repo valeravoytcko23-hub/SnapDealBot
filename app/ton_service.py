@@ -12,6 +12,24 @@ logger = logging.getLogger("snapdeal.ton")
 NANO = Decimal("1000000000")
 
 
+def normalize_ton_hash(value: object) -> str:
+    """Normalize hexadecimal TON hashes only; Base64 hashes are case-sensitive."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if not text:
+        return ""
+    hex_candidate = text[2:] if text.startswith("0x") else text
+    if len(hex_candidate) % 2 == 0:
+        try:
+            bytes.fromhex(hex_candidate)
+        except ValueError:
+            pass
+        else:
+            return hex_candidate.lower()
+    return text
+
+
 def normalize_ton_address(raw_input: str) -> str:
     if not isinstance(raw_input, str):
         raise ValueError("Некорректный TON-адрес")
@@ -73,7 +91,7 @@ def extract_native_ton_transfer_candidate(transaction: dict, escrow_address: str
     try:
         amount_nano = Decimal(str(message.get("value")))
         tx_lt = int(transaction["lt"])
-        tx_hash = str(transaction["hash"]).lower()
+        tx_hash = normalize_ton_hash(transaction["hash"])
     except (KeyError, ValueError, TypeError, ArithmeticError):
         return None
     if not amount_nano.is_finite() or amount_nano <= 0 or tx_lt <= 0 or not tx_hash:
@@ -191,7 +209,7 @@ def validate_finalized_trace(trace: dict) -> tuple[bool, str]:
             if isinstance(child_in, dict):
                 msg_hash = child_in.get("hash") or child_in.get("hash_norm")
                 if msg_hash:
-                    child_inbound_hashes.add(str(msg_hash).lower())
+                    child_inbound_hashes.add(normalize_ton_hash(msg_hash))
 
         for message in out_msgs:
             if not isinstance(message, dict) or not isinstance(message.get("msg_type"), str):
