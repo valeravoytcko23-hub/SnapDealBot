@@ -186,7 +186,8 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
 
         attach.assert_awaited_once_with(
             worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64,
-            "abcdef", {}, {}, False, "trace_lookup_error"
+            "abcdef", {}, {"method": "tonapi_trace_structure", "finalized": False},
+            False, "trace_lookup_error"
         )
         checkpoint.assert_awaited_once_with(
             worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 13, "abcdef"
