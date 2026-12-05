@@ -111,6 +111,7 @@ async def process_blockchain_events() -> None:
                         await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", deposit_amount_ton)
                     except Exception:
                         logger.exception("Unmatched escrow transfer requires reconciliation: %s", unique_tx_id)
+                        raise
                     continue
 
                 deal_code = match.group(0).upper()
@@ -122,6 +123,7 @@ async def process_blockchain_events() -> None:
                         await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", deposit_amount_ton)
                     except Exception:
                         logger.exception("Unexpected escrow transfer requires reconciliation: %s", unique_tx_id)
+                        raise
                     continue
 
                 deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton)
@@ -131,6 +133,7 @@ async def process_blockchain_events() -> None:
                         await wallet_service.credit_deposit(unique_tx_id, comment[:40] or deal_code, sender or "", deposit_amount_ton)
                     except Exception:
                         logger.exception("Unmatched deal transfer requires reconciliation: %s", unique_tx_id)
+                        raise
                 if deal:
                     logger.info("Payment received for deal %s (%s TON)", deal_code, amount_ton)
                     await notify_deal_users(
