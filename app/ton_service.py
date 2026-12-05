@@ -96,6 +96,69 @@ def extract_native_ton_transfer_candidate(transaction: dict, escrow_address: str
     }
 
 
+def extract_nft_ownership_notification_candidate(
+    transaction: dict, escrow_address: str
+) -> dict | None:
+    """Recognize a TEP-62 ownership_assigned notification for manual review only."""
+    if not isinstance(transaction, dict):
+        return None
+    if (
+        transaction.get("success") is not True
+        or transaction.get("aborted") is not False
+        or transaction.get("transaction_type") != "TransOrd"
+        or transaction.get("raw") is None
+    ):
+        return None
+    message = transaction.get("in_msg")
+    if not isinstance(message, dict):
+        return None
+    if message.get("msg_type") != "int_msg" or message.get("bounced") is not False:
+        return None
+    if not addresses_equal(message.get("destination"), escrow_address):
+        return None
+    # TEP-62 ownership_assigned opcode. The NFT item contract is the message sender.
+    if str(message.get("op_code") or "").lower() not in {"0x05138d91", "85138d91"}:
+        return None
+    nft_item = message.get("source")
+    body = message.get("decoded_body")
+    if not nft_item or not isinstance(body, dict):
+        return None
+    previous_owner = body.get("prev_owner") or body.get("previous_owner")
+    if not isinstance(previous_owner, str) or not previous_owner:
+        return None
+    try:
+        tx_lt = int(transaction["lt"])
+        tx_hash = str(transaction["hash"]).lower()
+    except (KeyError, ValueError, TypeError):
+        return None
+    if tx_lt <= 0 or not tx_hash:
+        return None
+    compute = transaction.get("compute_phase")
+    if isinstance(compute, dict) and compute.get("success") is not True:
+        return None
+    action = transaction.get("action_phase")
+    if isinstance(action, dict) and action.get("success") is not True:
+        return None
+    return {
+        "kind": "nft_ownership_assigned",
+        "transaction_hash": tx_hash,
+        "lt": tx_lt,
+        "nft_item_address": nft_item,
+        "previous_owner": previous_owner,
+        "recipient": message["destination"],
+    }
+
+
+def extract_escrow_transaction_candidate(
+    transaction: dict, escrow_address: str
+) -> dict | None:
+    """Try supported low-level message decoders; unknown messages stay unclassified."""
+    return (
+        extract_native_ton_transfer_candidate(transaction, escrow_address)
+        or extract_nft_ownership_notification_candidate(transaction, escrow_address)
+    )
+
+
 class TonService:
     def __init__(self) -> None:
         self._client: TonapiClient | None = None
