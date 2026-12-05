@@ -1,0 +1,50 @@
+import unittest
+from decimal import Decimal
+
+from pydantic import ValidationError
+
+from app.config import Settings
+
+
+class FinancialConfigurationTests(unittest.TestCase):
+    def test_default_financial_configuration_is_valid(self):
+        settings = Settings(_env_file=None)
+        self.assertEqual(settings.WALLET_DEPOSIT_FEE_PERCENT, Decimal("0.5"))
+        self.assertEqual(settings.WALLET_REFERRAL_REWARD_PERCENT, Decimal("10"))
+
+    def test_wallet_percentages_reject_negative_and_over_100_values(self):
+        for field in (
+            "WALLET_DEPOSIT_FEE_PERCENT",
+            "WALLET_REFERRAL_REWARD_PERCENT",
+            "VIP_SILVER_DISCOUNT_PERCENT",
+            "VIP_GOLD_DISCOUNT_PERCENT",
+            "VIP_PLATINUM_DISCOUNT_PERCENT",
+        ):
+            for value in (Decimal("-0.01"), Decimal("100.01")):
+                with self.subTest(field=field, value=value):
+                    with self.assertRaises(ValidationError):
+                        Settings(_env_file=None, **{field: value})
+
+    def test_commission_must_be_positive_and_at_most_100_percent(self):
+        for value in (Decimal("0"), Decimal("-1"), Decimal("100.01")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None, COMMISSION_PERCENT=value)
+
+    def test_minimum_amounts_must_be_positive(self):
+        for field in ("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON", "MIN_COMMISSION_TON"):
+            with self.subTest(field=field):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None, **{field: Decimal("0")})
+
+    def test_gas_reserve_cannot_be_negative(self):
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, GAS_RESERVE_TON=Decimal("-0.0001"))
+
+    def test_step_timeout_must_be_positive(self):
+        with self.assertRaises(ValidationError):
+            Settings(_env_file=None, STEP_TIMEOUT_MINUTES=0)
+
+
+if __name__ == "__main__":
+    unittest.main()
