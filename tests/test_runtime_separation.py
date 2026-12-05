@@ -31,7 +31,8 @@ class RuntimeSeparationTests(unittest.TestCase):
         }
         self.assertIn("watcher_loop", referenced_names)
         self.assertIn("dp", referenced_names)
-        self.assertIn("start_polling", referenced_names)
+        attribute_names = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+        self.assertIn("start_polling", attribute_names)
 
 
 if __name__ == "__main__":
