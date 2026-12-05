@@ -226,6 +226,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)) as claim, \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
              patch.object(worker.ton_service, "transfer_nft", new=AsyncMock(return_value="refund-hash")) as send, \
+             patch.object(worker.db, "record_nft_refund_submission", new=AsyncMock()) as record, \
              patch.object(worker.asyncio, "sleep", new=AsyncMock()), \
              patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(return_value={"owner_address": "seller"})), \
              patch.object(worker.db, "mark_nft_returned", new=AsyncMock(return_value=returned)) as finish, \
@@ -236,6 +237,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         claim.assert_awaited_once_with("SD-ABC123")
         send.assert_awaited_once_with("nft", "seller")
+        record.assert_awaited_once_with("SD-ABC123", "refund-hash")
         finish.assert_awaited_once_with("SD-ABC123", "refund-hash")
         review.assert_not_awaited()
 
