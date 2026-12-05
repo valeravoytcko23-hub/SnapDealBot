@@ -49,8 +49,17 @@ The API issues a random five-minute challenge tied to the authenticated Telegram
 
 - Finalized low-level TON inbox candidates are matched against the deal code, exact nanotons amount, registered buyer/seller wallet, NFT address and escrow account before the database state can advance.
 - NFT deposit and native TON payment evidence are applied in a single PostgreSQL transaction with transaction-hash idempotency.
-- Chain payouts require explicit custody and payout opt-in on every network. The worker confirms the NFT is owned by the buyer before sending seller/fee TON; each returned transaction hash is persisted after its corresponding broadcast, and interrupted in-flight payouts are quarantined to manual review after five minutes rather than blindly retried.
+- Chain payouts require explicit custody and payout opt-in on every network. The worker confirms the NFT is owned by the buyer before sending seller/fee TON, then independently scans each recipient's low-level transaction history for the exact sender, amount, and deal comment and checks the corresponding trace before finalizing. Each broadcast hash is persisted immediately; unresolved or interrupted sends are quarantined to manual review rather than blindly retried.
 - Seller NFT refunds are queued by the API and broadcast only by the isolated worker. The worker checks escrow ownership before sending and checks seller ownership afterward. Uncertain outcomes go to manual review.
 - A dispute can pause a chain payout while it is still pending. A chain refund selected by an admin is deliberately left in manual review; the service does not pretend an off-chain ledger credit can reverse an irreversible on-chain payment.
 
 These are incremental application-level safeguards, not a substitute for live Testnet trace fixtures, PostgreSQL migration rehearsal, on-chain reconciliation testing, independent security review, and custody/legal review. Mainnet payouts remain disabled by default.
+
+
+## Incremental payout receipt verification
+
+- Seller and fee transfers are no longer treated as complete merely because the wallet SDK returned a submission hash.
+- The worker polls each destination account's low-level TON transaction history and requires an inbound transfer from the escrow wallet with the exact nanotons amount and deal-specific comment.
+- The matching transaction trace must contain successful, non-aborted transactions. Internal messages are considered resolved only when a child transaction carries the corresponding inbound message hash; bounced or unmatched internal messages keep the trace pending.
+- A timeout or unresolved trace leaves the deal in manual review with already-submitted transaction hashes retained. No automatic resend is attempted.
+- Real Testnet fixtures must confirm the TONAPI field mapping and trace-child hash representation before enabling automated custody.
