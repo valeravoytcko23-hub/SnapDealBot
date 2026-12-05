@@ -87,6 +87,7 @@ def extract_native_ton_transfer_candidate(transaction: dict, escrow_address: str
         return None
 
     return {
+        "kind": "native_ton_transfer",
         "transaction_hash": tx_hash,
         "lt": tx_lt,
         "sender": sender,
