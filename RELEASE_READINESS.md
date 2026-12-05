@@ -15,16 +15,16 @@
 - Native TON and TEP-62 NFT ownership notifications are decoded as candidates, not as payment approvals.
 - Trace validation follows TonAPI's documented structural finality conditions and rejects missing fields, emulation, failed transactions, and unresolved internal messages.
 - Current NFT owner is checked independently.
-- Candidate-to-deal matching is review-only and requires exact deal code, buyer, recipient, exact nanotons amount, NFT item, seller, trace finality, and escrow ownership evidence.
-- The worker does not credit balances or transition deals from this new low-level inbox path.
+- Candidate-to-deal matching requires exact deal code, buyer, recipient, nanotons amount, NFT item, seller, trace finality, and escrow ownership evidence.
+- The worker now applies verified NFT-deposit and exact buyer-payment transitions from the low-level inbox, and processes finalized wallet deposit intents with the existing idempotent ledger.
 
 ## Production blockers
 
 1. **Worker service is not provisioned.** The Render blueprint defines a Starter background worker. The existing Render production service is a Free web service with auto-deploy from `main`. Merging the runtime split without provisioning the worker would stop the web process from polling Telegram and scanning the chain. Provisioning the worker incurs a recurring charge and requires explicit approval.
 2. **No production migration rehearsal.** The new inbox / checkpoint columns and tables are added idempotently through `schema.sql`, but have not been exercised against a disposable PostgreSQL instance or a copy of the production schema.
 3. **No live Testnet integration evidence.** Unit tests mock TONAPI responses. Before any financial transition is enabled, capture and validate real Testnet transaction, trace, NFT ownership, and pagination payloads, including provider errors and delayed indexing.
-4. **No automatic settlement path from the new inbox.** This is intentional. The evidence matcher only records review results. A separately designed, idempotent state transition and reconciliation workflow is still required.
-5. **Payouts are not atomic.** NFT, seller TON, and fee transfers are sequential blockchain operations. Returned submission hashes do not alone prove final settlement. A payout state machine must reconcile each on-chain transfer and support partial failure / manual recovery.
+4. **Settlement and payout reconciliation are incremental, not fully proven.** Finalized evidence can advance deal state and queue payouts, but the live Testnet lifecycle and interrupted-broadcast recovery still require end-to-end verification.
+5. **Payouts are sequential, not an atomic blockchain transaction.** NFT, seller TON, and fee transfers can partially succeed. Hashes are persisted per completed send and uncertain outcomes are quarantined for manual reconciliation; independent on-chain verification of every payout leg remains a release gate.
 6. **Mainnet is not approved.** Wallet custody, payout automation, secrets, fee wallet, operational monitoring, incident response, and an independent smart-contract / transaction-flow review remain release gates.
 
 ## Required gates before merging to the production-connected `main`
@@ -33,7 +33,7 @@
 - Run database migration tests against PostgreSQL and confirm startup is backward-compatible.
 - Validate the TONAPI response schemas and pagination behavior with real Testnet fixtures.
 - Complete an end-to-end Testnet deal lifecycle with two independent wallets and NFT ownership checks.
-- Implement and test idempotent deal state transitions and payout reconciliation.
+- Complete live Testnet tests for idempotent deal transitions, all payout legs, partial failure, and manual reconciliation.
 - Confirm Render service configuration, environment variables, health checks, rollback procedure, and alerting.
 - Obtain an independent security review before enabling custody or Mainnet payouts.
 
