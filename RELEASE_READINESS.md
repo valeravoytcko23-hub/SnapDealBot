@@ -43,3 +43,14 @@ Until these gates pass, keep this branch separate from `main`. A green unit-test
 ## TON Connect proof rollout gate
 
 The API issues a random five-minute challenge tied to the authenticated Telegram user. The Mini App requests `ton_proof` during the wallet connection, submits the signed proof, and the API checks the exact configured domain, timestamp, challenge, on-chain public key and Ed25519 signature before saving the wallet. A challenge is consumed atomically and cannot be replayed. Before enabling production wallet onboarding, validate the TonAPI account `public_key` response and complete real Testnet connect/disconnect/reconnect tests with supported wallet apps. A dedicated `users.wallet_verified` flag defaults to false, so existing wallet addresses stored before this change are not retroactively trusted; affected users must reconnect and prove ownership. Wallet withdrawals are restricted to the currently verified address.
+
+
+## Settlement and refund worker (incremental implementation)
+
+- Finalized low-level TON inbox candidates are matched against the deal code, exact nanotons amount, registered buyer/seller wallet, NFT address and escrow account before the database state can advance.
+- NFT deposit and native TON payment evidence are applied in a single PostgreSQL transaction with transaction-hash idempotency.
+- Chain payouts are claimed atomically. Each returned transaction hash is persisted after its corresponding broadcast; interrupted in-flight payouts are quarantined to manual review after five minutes and are never blindly retried.
+- Seller NFT refunds are queued by the API and broadcast only by the isolated worker. The worker checks escrow ownership before sending and checks seller ownership afterward. Uncertain outcomes go to manual review.
+- A dispute can pause a chain payout while it is still pending. A chain refund selected by an admin is deliberately left in manual review; the service does not pretend an off-chain ledger credit can reverse an irreversible on-chain payment.
+
+These are incremental application-level safeguards, not a substitute for live Testnet trace fixtures, PostgreSQL migration rehearsal, on-chain reconciliation testing, independent security review, and custody/legal review. Mainnet payouts remain disabled by default.
