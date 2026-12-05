@@ -502,10 +502,111 @@ async def api_open_dispute(deal_code: str, payload: DisputeRequest, tg_user: dic
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+async def write_admin_audit(
+    admin_id: int, action: str, target_type: str | None = None,
+    target_id: str | None = None, reason: str | None = None,
+) -> None:
+    assert db.pool is not None
+    async with db.pool.acquire() as conn:
+        await conn.execute(
+            """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, reason)
+               VALUES($1, $2, $3, $4, $5)""",
+            admin_id, action, target_type, target_id, (reason or "")[:1000],
+        )
+
+
+@app.get("/api/admin/users")
+async def api_admin_users(
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    require_admin(tg_user)
+    assert db.pool is not None
+    term = q.strip()
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, username, first_name, wallet_address, vip_tier, deals_completed, created_at
+               FROM users
+               WHERE ($1 = '' OR id::text = $1 OR COALESCE(username,'') ILIKE '%' || $1 || '%'
+                      OR COALESCE(wallet_address,'') ILIKE '%' || $1 || '%')
+               ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+            term, limit, offset,
+        )
+    return {"users": [
+        {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(row).items()}
+        for row in rows
+    ]}
+
+
+@app.get("/api/admin/deals")
+async def api_admin_deals(
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    require_admin(tg_user)
+    assert db.pool is not None
+    term = q.strip()
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT deal_code, status, seller_id, buyer_id, nft_address, price_ton, fee_ton,
+                      payout_state, payout_error, created_at
+               FROM deals
+               WHERE ($1 = '' OR deal_code ILIKE '%' || $1 || '%'
+                      OR nft_address ILIKE '%' || $1 || '%'
+                      OR seller_id::text = $1 OR buyer_id::text = $1)
+               ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+            term, limit, offset,
+        )
+    return {"deals": [
+        {k: (str(v) if isinstance(v, Decimal) else v.isoformat() if hasattr(v, "isoformat") else v)
+         for k, v in dict(row).items()}
+        for row in rows
+    ]}
+
+
+@app.get("/api/admin/audit")
+async def api_admin_audit(
+    limit: int = Query(default=100, ge=1, le=200),
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    require_admin(tg_user)
+    assert db.pool is not None
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, admin_user_id, action, target_type, target_id, reason, created_at
+               FROM admin_audit_log ORDER BY created_at DESC LIMIT $1""",
+            limit,
+        )
+    return {"events": [
+        {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(row).items()}
+        for row in rows
+    ]}
+
+
 @app.get("/api/admin/overview")
 async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user)
-    return {"overview": await wallet_service.admin_overview()}
+    overview = await wallet_service.admin_overview()
+    assert db.pool is not None
+    async with db.pool.acquire() as conn:
+        overview.update({
+            "total_users": overview.get("users", 0),
+            "total_deals": await conn.fetchval("SELECT COUNT(*) FROM deals"),
+            "active_deals": await conn.fetchval("SELECT COUNT(*) FROM deals WHERE status NOT IN ('completed','cancelled','refunded')"),
+            "completed_deals": await conn.fetchval("SELECT COUNT(*) FROM deals WHERE status='completed'"),
+            "gross_volume_ton": str(await conn.fetchval("SELECT COALESCE(SUM(price_ton),0) FROM deals WHERE status='completed'")),
+            "fees_ton": str(await conn.fetchval("SELECT COALESCE(SUM(fee_ton),0) FROM deals WHERE status='completed'")),
+            "wallet_liability_ton": str(Decimal(overview.get("user_available_ton", "0")) + Decimal(overview.get("user_locked_ton", "0"))),
+            "pending_deposits": overview.get("pending_deposit_reviews", 0),
+            "pending_withdrawals": overview.get("pending_withdrawals", 0),
+            "pending_payouts": overview.get("pending_wallet_payouts", 0)
+                + await conn.fetchval("SELECT COUNT(*) FROM deals WHERE payment_source='chain' AND status='paid' AND payout_state IN ('pending','sending','nft_sent','seller_paid','fee_paid','manual_review')"),
+        })
+    return {"overview": overview}
 
 
 @app.get("/api/admin/withdrawals")
@@ -606,6 +707,11 @@ async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolu
 
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/admin")
+async def admin_index():
+    return FileResponse(str(FRONTEND_DIR / "admin.html"))
 
 
 @app.get("/")
