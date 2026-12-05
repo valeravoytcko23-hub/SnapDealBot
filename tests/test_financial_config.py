@@ -47,6 +47,16 @@ class FinancialConfigurationTests(unittest.TestCase):
 
     def test_default_financial_configuration_is_valid(self):
         settings = Settings(_env_file=None)
+        self.assertEqual(settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON, Decimal("10"))
+
+    def test_high_value_withdrawal_threshold_must_be_positive(self):
+        for value in (Decimal("0"), Decimal("-1")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None, HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON=value)
+
+    def test_financial_defaults_are_valid_legacy_checks(self):
+        settings = Settings(_env_file=None)
         self.assertEqual(settings.WALLET_DEPOSIT_FEE_PERCENT, Decimal("0.5"))
         self.assertEqual(settings.WALLET_REFERRAL_REWARD_PERCENT, Decimal("10"))
 
