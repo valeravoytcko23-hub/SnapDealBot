@@ -271,3 +271,10 @@ CREATE TABLE IF NOT EXISTS ton_transaction_checkpoints (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     PRIMARY KEY (network, account)
 );
+
+
+ALTER TABLE ton_transaction_inbox
+    ADD COLUMN IF NOT EXISTS trace_snapshot JSONB,
+    ADD COLUMN IF NOT EXISTS trace_finality JSONB,
+    ADD COLUMN IF NOT EXISTS trace_is_finalized BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS trace_review_reason TEXT;
