@@ -34,7 +34,7 @@ async def lifespan(app: FastAPI):
     # run in the dedicated app.worker_main process to prevent duplicate pollers.
     await db.connect()
     wallet_service.bind(db.pool)
-    ton_service.init_wallet()
+    # Signing keys are loaded only by the isolated background worker.
     logger.info("SnapDeal API service started")
     try:
         yield
