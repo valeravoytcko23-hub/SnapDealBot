@@ -32,6 +32,7 @@ async def verify_nft_candidate_owner(
     await db.attach_nft_owner_evidence(
         network, account, transaction_hash, current_owner, verified, reason
     )
+    await db.review_ton_candidate_deal_match(network, account, transaction_hash)
 
 
 async def refresh_pending_nft_owner_evidence() -> None:
@@ -92,6 +93,8 @@ async def ingest_low_level_ton_transactions() -> None:
                     network, escrow_addr, tx_hash,
                     candidate["nft_item_address"], escrow_addr,
                 )
+            else:
+                await db.review_ton_candidate_deal_match(network, escrow_addr, tx_hash)
         await db.mark_ton_transaction_ingested(
             network, escrow_addr, tx_lt, tx_hash
         )
@@ -113,6 +116,7 @@ async def refresh_pending_ton_trace_evidence() -> None:
             await db.attach_ton_trace_evidence(
                 network, escrow_addr, tx_hash, trace, trace_evidence, finalized, reason
             )
+            await db.review_ton_candidate_deal_match(network, escrow_addr, tx_hash)
         except Exception:
             logger.exception("Unable to refresh TON trace evidence for %s", tx_hash)
 
