@@ -14,16 +14,31 @@ DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
 async def process_blockchain_events() -> None:
-    events = await ton_service.fetch_escrow_events(limit=100)
     escrow_addr = ton_service.escrow_address
-    if not events or not escrow_addr:
+    if not escrow_addr:
+        return
+    network = settings.TON_NETWORK.lower()
+    cursor = await db.get_ton_event_cursor(network, escrow_addr)
+    events = await ton_service.fetch_escrow_events(limit=100, after_lt=cursor)
+    if not events:
         return
 
-    for event in reversed(events):
+    # First bootstrap: inspect the newest available page oldest-first. Later
+    # polls use after_lt and ascending logical-time order to drain the backlog.
+    if cursor is None:
+        events = list(reversed(events))
+
+    for event in events:
         if event.get("in_progress"):
-            continue
+            # Never advance past an unfinished trace; it may gain more actions.
+            break
         event_id = str(event.get("event_id") or "")
-        if not event_id or await db.is_tx_processed(event_id):
+        event_lt = event.get("lt")
+        if not event_id or event_lt is None:
+            raise RuntimeError("TONAPI event is missing event_id or logical time")
+        event_lt = int(event_lt)
+        if await db.is_ton_event_processed(event_id):
+            await db.mark_ton_event_processed(network, escrow_addr, event_id, event_lt)
             continue
 
         actions = event.get("actions") or []
@@ -82,6 +97,7 @@ async def process_blockchain_events() -> None:
                             logger.warning("Wallet deposit requires review: tx=%s reason=%s", unique_tx_id, credited.get("reason"))
                     except Exception:
                         logger.exception("Wallet deposit processing failed for tx %s", unique_tx_id)
+                        raise
                     continue
 
                 match = DEAL_CODE_RE.search(comment)
@@ -156,6 +172,11 @@ async def process_blockchain_events() -> None:
                             deal,
                             f"⚠️ Выплата по сделке {deal_code} не завершена автоматически и требует ручной сверки. Не отправляйте повторный платёж."
                         )
+
+        # Cursor moves only after every action in this event has been handled.
+        # This is deliberately separate from business transaction rows so even
+        # irrelevant events cannot pin the scanner or be reprocessed forever.
+        await db.mark_ton_event_processed(network, escrow_addr, event_id, event_lt)
 
 
 
