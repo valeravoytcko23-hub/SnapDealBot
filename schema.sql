@@ -338,3 +338,16 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFA
 CREATE INDEX IF NOT EXISTS idx_deals_refund_queue
     ON deals(updated_at)
     WHERE status='refund_requested';
+
+
+-- Participant-visible dispute discussion. Evidence is append-only text for now;
+-- binary attachments will use a separately configured private object store.
+CREATE TABLE IF NOT EXISTS deal_dispute_messages (
+    id BIGSERIAL PRIMARY KEY,
+    dispute_id BIGINT NOT NULL REFERENCES deal_disputes(id),
+    sender_id BIGINT NOT NULL REFERENCES users(id),
+    body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 4000),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_deal_dispute_messages_dispute_time
+    ON deal_dispute_messages(dispute_id, created_at, id);
