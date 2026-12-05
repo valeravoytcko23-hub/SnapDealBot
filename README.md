@@ -93,4 +93,4 @@ Withdrawals at or above `HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON` (default: `10` TON
 
 ### Testnet end-to-end rehearsal
 
-Use [`TESTNET_E2E_RUNBOOK.md`](TESTNET_E2E_RUNBOOK.md) for the isolated two-wallet TON Testnet lifecycle, negative cases, worker-restart recovery check, and required evidence. Testnet chain payouts are active in the Testnet worker path, so only dedicated Testnet signing material may be configured there. A passing unit suite does not replace a live Testnet rehearsal.
+Use [`TESTNET_E2E_RUNBOOK.md`](TESTNET_E2E_RUNBOOK.md) for the isolated two-wallet TON Testnet lifecycle, negative cases, worker-restart recovery check, and required evidence. Testnet chain payouts require both `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`; leave both false except during a controlled rehearsal with dedicated Testnet signing material. A passing unit suite does not replace a live Testnet rehearsal.
