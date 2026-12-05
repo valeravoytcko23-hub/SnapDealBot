@@ -50,7 +50,14 @@ class Database:
         ON CONFLICT (id) DO UPDATE SET
             username = COALESCE(EXCLUDED.username, users.username),
             first_name = COALESCE(EXCLUDED.first_name, users.first_name),
-            wallet_address = COALESCE(EXCLUDED.wallet_address, users.wallet_address),
+            wallet_address = CASE
+                WHEN EXCLUDED.wallet_address IS NOT NULL
+                     AND EXCLUDED.wallet_address IS DISTINCT FROM users.wallet_address
+                THEN EXCLUDED.wallet_address ELSE users.wallet_address END,
+            wallet_verified = CASE
+                WHEN EXCLUDED.wallet_address IS NOT NULL
+                     AND EXCLUDED.wallet_address IS DISTINCT FROM users.wallet_address
+                THEN FALSE ELSE users.wallet_verified END,
             updated_at = NOW()
         RETURNING *;
         """
