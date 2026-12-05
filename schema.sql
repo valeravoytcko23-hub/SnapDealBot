@@ -219,3 +219,34 @@ ALTER TABLE deal_disputes
     ADD COLUMN IF NOT EXISTS previous_deal_status VARCHAR(32);
 ALTER TABLE deal_disputes
     ADD COLUMN IF NOT EXISTS decision VARCHAR(32);
+
+
+-- Admin audit trail. Application code only appends rows; no UI exposes mutation.
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    admin_user_id BIGINT NOT NULL REFERENCES users(id),
+    action VARCHAR(80) NOT NULL,
+    target_type VARCHAR(40),
+    target_id TEXT,
+    reason TEXT,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time
+    ON admin_audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_actor
+    ON admin_audit_log(admin_user_id, created_at DESC);
+
+-- Durable high-water mark for paginated escrow event catch-up.
+CREATE TABLE IF NOT EXISTS ton_event_checkpoints (
+    account_address TEXT PRIMARY KEY,
+    last_lt BIGINT NOT NULL DEFAULT 0 CHECK (last_lt >= 0),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE TABLE IF NOT EXISTS ton_processed_events (
+    event_id TEXT PRIMARY KEY,
+    event_lt BIGINT NOT NULL,
+    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ton_processed_events_lt
+    ON ton_processed_events(event_lt);
