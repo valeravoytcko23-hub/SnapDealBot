@@ -94,6 +94,43 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             await worker.apply_finalized_candidate("testnet", "escrow", "pending-deposit-tx")
         credit.assert_not_awaited()
 
+    async def test_wallet_nft_submission_hash_is_saved_before_owner_check(self):
+        deal = {
+            "deal_code": "SD-WALLET1",
+            "payout_state": "pending",
+            "nft_address": "nft",
+            "buyer_wallet": "buyer",
+        }
+        events = []
+
+        async def record_submission(code, tx_hash):
+            events.append(("record", code, tx_hash))
+
+        async def get_nft_info(_nft):
+            events.append(("owner_check",))
+            return {"owner_address": "buyer"}
+
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "list_wallet_payout_jobs", new=AsyncMock(return_value=[deal])), \
+             patch.object(worker.db, "claim_wallet_nft_payout", new=AsyncMock(return_value=deal)), \
+             patch.object(worker.db, "record_wallet_nft_submission", new=AsyncMock(side_effect=record_submission)) as record, \
+             patch.object(worker.db, "mark_wallet_nft_sent", new=AsyncMock(return_value={**deal, "payout_state": "nft_sent"})) as mark_sent, \
+             patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
+             patch.object(worker.ton_service, "transfer_nft", new=AsyncMock(return_value="submitted-nft-hash")), \
+             patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(side_effect=get_nft_info)), \
+             patch("app.worker.addresses_equal", return_value=True), \
+             patch("app.worker.asyncio.sleep", new=AsyncMock()), \
+             patch.object(worker, "notify_deal_users", new=AsyncMock()):
+            await worker.process_wallet_payout_jobs()
+
+        record.assert_awaited_once_with("SD-WALLET1", "submitted-nft-hash")
+        mark_sent.assert_awaited_once_with("SD-WALLET1", "submitted-nft-hash")
+        self.assertEqual(events, [
+            ("record", "SD-WALLET1", "submitted-nft-hash"),
+            ("owner_check",),
+        ])
+
     async def test_pending_chain_payout_is_claimed_and_finalized(self):
         deal = {
             "deal_code": "SD-ABC123",
