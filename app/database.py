@@ -884,9 +884,8 @@ class Database:
                   AND (
                     trace_review_reason IS NULL
                     OR trace_review_reason IN (
-                      'trace_still_in_progress',
-                      'trace_not_finalized',
-                      'missing_finality_metadata',
+                      'trace_has_pending_internal_messages',
+                      'trace_structure_incomplete',
                       'trace_lookup_error'
                     )
                   )
