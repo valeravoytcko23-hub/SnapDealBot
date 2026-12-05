@@ -44,3 +44,8 @@ The worker now polls the escrow account's low-level blockchain transaction endpo
 Every ingested row starts as `pending_review`. This ingestion path does not credit wallet balances, mark deals paid, or initiate payouts. The decoded candidate is only a parser result; it is not proof of deal intent, sender authorization, sufficient amount, or finalized trace. NFT and complex message bodies remain unclassified until a deterministic low-level decoder and trace validation are implemented.
 
 The low-level inbox is now polled independently of the legacy high-level event decoder. The latter remains disabled by default via `TON_HIGH_LEVEL_EVENTS_ENABLED=false`.
+
+
+### NFT notification recognition (review-only)
+
+A second low-level decoder recognizes the TEP-62 `ownership_assigned` notification opcode (`0x05138d91`) when the inbound message is internal, non-bounced, addressed to escrow, and includes a decoded previous-owner address. It records the NFT item contract (message source) and previous owner as a review candidate only. This is not sufficient to release a deal: the worker must separately verify current on-chain NFT ownership, expected seller/deal binding, finalized trace and replay protection before any state transition. Unrecognized or incomplete NFT message bodies remain unclassified.
