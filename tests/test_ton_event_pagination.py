@@ -120,5 +120,46 @@ class RawTonTransactionDecoderTests(unittest.TestCase):
         )
 
 
+
+
+class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_ingestion_persists_review_candidates_and_never_credits(self):
+        from app import worker
+
+        transaction = {
+            "hash": "ABCDEF",
+            "lt": "12",
+            "transaction_type": "TransOrd",
+            "success": True,
+            "aborted": False,
+            "raw": "boc",
+            "compute_phase": {"success": True},
+            "action_phase": {"success": True},
+            "in_msg": {
+                "msg_type": "int_msg", "bounced": False,
+                "source": "0:" + "1" * 64,
+                "destination": "0:" + "2" * 64,
+                "value": "1000000000", "op_code": "0x00000000",
+                "decoded_body": {"text": "SDW-0123456789ABCDEF"},
+            },
+        }
+        with patch.object(worker.ton_service, "escrow_address", "0:" + "2" * 64), \
+             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \
+             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \
+             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(return_value=True)) as store, \
+             patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint, \
+             patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit, \
+             patch.object(worker.db, "mark_deal_paid", new=AsyncMock()) as mark_paid:
+            await worker.ingest_low_level_ton_transactions()
+
+        store.assert_awaited_once()
+        self.assertIsNotNone(store.await_args.args[3])
+        checkpoint.assert_awaited_once_with(
+            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 12, "abcdef"
+        )
+        credit.assert_not_awaited()
+        mark_paid.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
