@@ -1,5 +1,5 @@
 from decimal import Decimal, ROUND_UP
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -96,6 +96,21 @@ class Settings(BaseSettings):
     AI_API_KEY: str = ""
     AI_BASE_URL: str = "https://api.proxyapi.ru/openai/v1"
     AI_MODEL: str = "gpt-4o-mini"
+
+    @model_validator(mode="after")
+    def validate_runtime_safety(self):
+        network = self.TON_NETWORK.strip().lower()
+        if network not in {"testnet", "mainnet"}:
+            raise ValueError("TON_NETWORK must be either testnet or mainnet")
+        if network == "mainnet" and self.TON_HIGH_LEVEL_EVENTS_ENABLED:
+            raise ValueError("TON_HIGH_LEVEL_EVENTS_ENABLED is forbidden on Mainnet")
+        if self.PAYOUT_AUTOMATION_ENABLED and not self.WALLET_CUSTODY_ENABLED:
+            raise ValueError("PAYOUT_AUTOMATION_ENABLED requires WALLET_CUSTODY_ENABLED")
+        if self.PAYOUT_AUTOMATION_ENABLED and not self.FEE_WALLET.strip():
+            raise ValueError("PAYOUT_AUTOMATION_ENABLED requires FEE_WALLET")
+        if self.WALLET_CUSTODY_ENABLED and not self.ESCROW_ADDRESS.strip():
+            raise ValueError("WALLET_CUSTODY_ENABLED requires ESCROW_ADDRESS")
+        return self
 
     @property
     def tonapi_base_url(self) -> str:
