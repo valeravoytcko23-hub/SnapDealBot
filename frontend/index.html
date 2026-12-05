@@ -91,14 +91,17 @@
     </section>
 
     <!-- DEAL ROOM VIEW -->
-    <section id="view-deal" class="hidden">
+    <section id="view-deal" class="hidden deal-room-modal" role="dialog" aria-modal="true" aria-labelledby="deal-room-title">
       <div class="card card-gold">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
           <div>
-            <span class="badge badge-gold" id="deal-code-badge">SD-XXXXXX</span>
-            <span class="badge badge-cyan" id="deal-status-badge" style="margin-left:6px;">created</span>
+            <div class="deal-room-heading">
+              <strong id="deal-room-title">P2P-сделка</strong>
+              <div><span class="badge badge-gold" id="deal-code-badge">SD-XXXXXX</span>
+              <span class="badge badge-cyan" id="deal-status-badge" style="margin-left:6px;">Ожидает участника</span></div>
+            </div>
           </div>
-          <button type="button" id="btn-back-list" class="btn btn-ghost" style="width:auto; padding:6px 10px; font-size:12px;">← Назад</button>
+          <button type="button" id="btn-back-list" class="btn btn-ghost deal-close-btn" aria-label="Закрыть окно сделки">✕</button>
         </div>
 
         <div class="nft-preview">
@@ -114,12 +117,24 @@
         <div id="deal-nft-links" class="nft-link-actions"></div>
 
         <div class="stepper">
-          <div class="step-pill" id="step-1">1. NFT у бота</div>
+          <div class="step-pill" id="step-1">1. NFT в эскроу</div>
           <div class="step-pill" id="step-2">2. Оплата TON</div>
-          <div class="step-pill" id="step-3">3. Обмен</div>
+          <div class="step-pill" id="step-3">3. Передача NFT</div>
         </div>
 
         <div id="deal-timer" class="timer-box hidden">Осталось времени: 20:00</div>
+        <div class="deal-participants">
+          <div><span>Продавец</span><strong id="deal-seller-wallet">Ожидает продавца</strong></div>
+          <div><span>Покупатель</span><strong id="deal-buyer-wallet">Ожидает покупателя</strong></div>
+        </div>
+        <div class="deal-terms"><span>Условия сделки</span><p id="deal-terms">Дополнительные условия не указаны.</p></div>
+        <section id="deal-guide" class="deal-guide" aria-live="polite">
+          <div class="deal-guide-kicker">ИНСТРУКЦИЯ ПО СДЕЛКЕ</div>
+          <h3 id="deal-guide-title">Подготовка сделки</h3>
+          <p id="deal-guide-intro">Здесь появятся следующие действия для вашей роли.</p>
+          <ol id="deal-guide-steps"></ol>
+          <p id="deal-guide-note" class="deal-guide-note"></p>
+        </section>
 
         <div style="background:var(--surface-2); border-radius:12px; padding:11px; margin-bottom:12px;">
           <div class="summary-row"><span>Цена продавца:</span><strong id="deal-price">0 TON</strong></div>

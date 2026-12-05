@@ -12,6 +12,9 @@ const state = {
   selectedRole: "seller",
   currentDeal: null,
   timerInterval: null,
+  activeTab: "create",
+  returnTab: "list",
+  dealRequestId: 0,
 };
 
 function showToast(msg) {
@@ -162,8 +165,144 @@ function switchTab(tab) {
     b.classList.toggle("active", b.dataset.tab === tab);
   });
   document.getElementById(`view-${tab}`).classList.remove("hidden");
+  document.body.classList.toggle("deal-room-open", tab === "deal");
+  if (tab !== "deal") state.activeTab = tab;
   if (tab === "list") loadMyDeals();
   if (tab === "wallet") loadWallet();
+}
+
+function closeDealRoom() {
+  if (state.timerInterval) clearInterval(state.timerInterval);
+  state.timerInterval = null;
+  state.currentDeal = null;
+  switchTab(state.returnTab || "list");
+}
+
+function safeImageUrl(value) {
+  if (!value) return "/static/icon.svg";
+  try {
+    const url = new URL(String(value), window.location.origin);
+    return ["https:", "http:"].includes(url.protocol) ? url.href : "/static/icon.svg";
+  } catch (_) {
+    return "/static/icon.svg";
+  }
+}
+
+function tonToNano(value) {
+  const match = /^(\\d+)(?:\\.(\\d{1,9}))?$/.exec(String(value ?? "").trim());
+  if (!match) throw new Error("Некорректная сумма TON");
+  const whole = BigInt(match[1]);
+  const fraction = BigInt((match[2] || "").padEnd(9, "0"));
+  return (whole * 1000000000n + fraction).toString();
+}
+
+function dealStatusLabel(status) {
+  return ({
+    created: "Ожидает участника",
+    awaiting_nft: "Ожидает NFT",
+    nft_deposited: "NFT в эскроу",
+    paid: "Оплата подтверждена",
+    completed: "Завершена",
+    refund_processing: "Возврат выполняется",
+    refund_review: "Ручная проверка возврата",
+    awaiting_nft_return: "Ожидает возврата NFT",
+    refunded: "NFT возвращён",
+    cancelled: "Отменена",
+  })[status] || "Статус уточняется";
+}
+
+function renderDealGuide(deal, myId) {
+  const root = document.getElementById("deal-guide");
+  const title = document.getElementById("deal-guide-title");
+  const intro = document.getElementById("deal-guide-intro");
+  const list = document.getElementById("deal-guide-steps");
+  const note = document.getElementById("deal-guide-note");
+  list.replaceChildren();
+  const isSeller = Number(deal.seller_id) === Number(myId);
+  const isBuyer = Number(deal.buyer_id) === Number(myId);
+  const role = isSeller ? "продавец" : isBuyer ? "покупатель" : "наблюдатель";
+  const guides = {
+    created: {
+      title: "Ожидаем второго участника",
+      intro: `Ваша роль: ${role}. Отправьте ссылку на эту P2P-сделку контрагенту.`,
+      steps: ["Скопируйте или отправьте ссылку на сделку.", "Второй участник открывает её в Telegram и подключает свой TON-кошелёк.", "После присоединения продавец сможет передать NFT в эскроу."],
+      note: "Не отправляйте NFT или TON напрямую другому пользователю. Все действия выполняются только в комнате сделки."
+    },
+    awaiting_nft: {
+      title: isSeller ? "Действие продавца: передайте NFT в эскроу" : "Ожидаем депозит NFT от продавца",
+      intro: isSeller ? "Проверьте название и адрес NFT, затем отправьте именно этот NFT на адрес эскроу ниже." : "Пока NFT не поступил и не подтверждён сетью, не отправляйте оплату.",
+      steps: isSeller ? ["Сверьте NFT и адрес эскроу в блоке действий сделки.", "Откройте свой кошелёк и отправьте выбранный NFT на адрес эскроу.", "Дождитесь, пока статус изменится на «NFT в эскроу». Не закрывайте сделку до подтверждения."] : ["Дождитесь депозита от продавца.", "Проверьте, что NFT и коллекция соответствуют договорённости.", "Платёжная кнопка появится после подтверждения NFT."],
+      note: "Отправляйте NFT только на адрес эскроу, показанный в этой комнате. Проверяйте адрес целиком перед подтверждением транзакции."
+    },
+    nft_deposited: {
+      title: isBuyer ? "Действие покупателя: оплатите сделку" : "NFT принят эскроу",
+      intro: isBuyer ? "NFT поступил на эскроу. Сверьте предмет, продавца, условия и итоговую сумму перед оплатой." : "NFT находится на эскроу. Не переводите его покупателю самостоятельно — дождитесь оплаты и завершения сделки.",
+      steps: isBuyer ? ["Проверьте NFT по ссылкам на обозреватели и прочитайте условия.", "Сверьте итоговую сумму: цена + комиссия + резерв сети.", "Нажмите «Оплатить» и подтвердите транзакцию в TON Connect либо используйте внутренний баланс, если он доступен.", "Дождитесь подтверждения оплаты и завершения передачи NFT."] : ["Проверьте, что в карточке отображается правильный NFT.", "Дождитесь оплаты покупателем внутри SnapDeal.", "После оплаты система выполнит передачу NFT и расчёт. Не отправляйте NFT вручную."],
+      note: "Никому не сообщайте seed-фразу. Не подтверждайте транзакции, которые не открывали сами из комнаты сделки."
+    },
+    paid: {
+      title: "Оплата получена — идёт исполнение сделки",
+      intro: "Платёж зафиксирован. Передача NFT и расчёт могут выполняться отдельными подтверждаемыми операциями.",
+      steps: ["Не отправляйте повторную оплату и не создавайте дубликат сделки.", "Следите за обновлением статуса в комнате.", "Если статус долго не меняется, обратитесь в поддержку и укажите код сделки."],
+      note: "При неопределённом результате блокчейн-перевода сделка может потребовать ручной сверки. Не пытайтесь инициировать повторный перевод самостоятельно."
+    },
+    completed: {
+      title: "Сделка успешно завершена",
+      intro: "Сделка закрыта. Проверьте NFT или TON в подключённом кошельке и сохраните код сделки.",
+      steps: ["Откройте историю своего кошелька.", "При необходимости проверьте транзакции в Tonviewer.", "Сохраните код сделки для обращения в поддержку."],
+      note: "ИИ-проверка носит информационный характер и не является гарантией подлинности NFT."
+    },
+    refund_processing: {
+      title: "Возврат NFT выполняется",
+      intro: "Запрос возврата уже принят. Повторно нажимать возврат или отправлять транзакции не нужно.",
+      steps: ["Дождитесь обновления статуса.", "Проверьте входящую транзакцию NFT в кошельке после подтверждения.", "Если статус не обновился, обратитесь в поддержку с кодом сделки."],
+      note: "Не повторяйте перевод: при задержке подтверждения операция может уже находиться в блокчейне."
+    },
+    refund_review: {
+      title: "Возврат отправлен на ручную сверку",
+      intro: "Система не смогла безопасно подтвердить результат перевода. Это не означает, что NFT точно не отправлен.",
+      steps: ["Не запускайте повторный возврат.", "Сохраните код сделки.", "Дождитесь проверки транзакции оператором."],
+      note: "Повторная отправка до сверки может привести к ошибочной или дублирующей операции."
+    },
+    awaiting_nft_return: {
+      title: "Ожидается возврат NFT",
+      intro: "Возврат предусмотрен текущим этапом сделки. Следите за статусом и не отправляйте NFT повторно.",
+      steps: ["Ожидайте подтверждения возврата.", "Проверяйте кошелёк продавца и статус сделки.", "Если возникла проблема, откройте спор или обратитесь в поддержку."],
+      note: "Не переводите NFT вручную по просьбе контрагента."
+    },
+    refunded: {
+      title: "NFT возвращён продавцу",
+      intro: "Возврат отмечен как завершённый.",
+      steps: ["Проверьте NFT в кошельке продавца.", "Сохраните хеш транзакции и код сделки."],
+      note: "Если актив не отображается, проверьте транзакцию в обозревателе сети."
+    },
+    cancelled: {
+      title: "Сделка отменена",
+      intro: "Новые действия по этой сделке недоступны.",
+      steps: ["Не отправляйте активы на адрес эскроу по отменённой сделке.", "Если NFT уже был отправлен до отмены, обратитесь в поддержку."],
+      note: "Всегда сверяйте текущий статус в комнате сделки."
+    }
+  };
+  const guide = guides[deal.status] || {
+    title: dealStatusLabel(deal.status),
+    intro: "Текущий статус сделки требует проверки.",
+    steps: ["Не отправляйте повторные платежи или NFT.", "Сохраните код сделки.", "Обратитесь в поддержку, если статус не обновляется."],
+    note: "Проверяйте операции только по данным блокчейна и статусу в SnapDeal."
+  };
+  title.textContent = guide.title;
+  intro.textContent = guide.intro;
+  guide.steps.forEach((step, index) => {
+    const item = document.createElement("li");
+    const number = document.createElement("span");
+    number.className = "guide-step-number";
+    number.textContent = String(index + 1);
+    const copy = document.createElement("span");
+    copy.textContent = step;
+    item.append(number, copy);
+    list.appendChild(item);
+  });
+  note.textContent = guide.note;
+  root.dataset.role = role;
 }
 
 document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -252,7 +391,7 @@ document.getElementById("btn-open-code").addEventListener("click", () => {
   openDealRoom(code);
 });
 
-document.getElementById("btn-back-list").addEventListener("click", () => switchTab("list"));
+document.getElementById("btn-back-list").addEventListener("click", closeDealRoom);
 
 function renderTimer(expiresIso) {
   if (state.timerInterval) clearInterval(state.timerInterval);
@@ -262,6 +401,10 @@ function renderTimer(expiresIso) {
     return;
   }
   const target = new Date(expiresIso).getTime();
+  if (!Number.isFinite(target)) {
+    box.classList.add("hidden");
+    return;
+  }
   const update = () => {
     const diff = Math.max(0, Math.floor((target - Date.now()) / 1000));
     const m = String(Math.floor(diff / 60)).padStart(2, "0");
@@ -275,23 +418,38 @@ function renderTimer(expiresIso) {
 }
 
 async function openDealRoom(dealCode) {
+  const requestId = ++state.dealRequestId;
+  if (state.timerInterval) clearInterval(state.timerInterval);
   try {
     const data = await api(`/api/deals/${encodeURIComponent(dealCode)}`);
+    if (requestId !== state.dealRequestId) return;
     const deal = data.deal;
+    if (state.activeTab !== "deal") state.returnTab = state.activeTab || "list";
     state.currentDeal = deal;
     switchTab("deal");
 
     document.getElementById("deal-code-badge").textContent = deal.deal_code;
-    document.getElementById("deal-status-badge").textContent = deal.status;
-    document.getElementById("deal-img").src = deal.nft_image || "/static/icon.svg";
+    document.getElementById("deal-status-badge").textContent = dealStatusLabel(deal.status);
+    document.getElementById("deal-img").src = safeImageUrl(deal.nft_image);
+    document.getElementById("deal-room-title").textContent = `P2P-сделка ${deal.deal_code}`;
+    document.getElementById("deal-terms").textContent = deal.terms_note || "Дополнительные условия не указаны. Ориентируйтесь на цену и подтверждённые действия в комнате сделки.";
+    const sellerLabel = deal.seller_wallet ? `${String(deal.seller_wallet).slice(0, 7)}…${String(deal.seller_wallet).slice(-5)}` : "Ожидает продавца";
+    const buyerLabel = deal.buyer_wallet ? `${String(deal.buyer_wallet).slice(0, 7)}…${String(deal.buyer_wallet).slice(-5)}` : "Ожидает покупателя";
+    document.getElementById("deal-seller-wallet").textContent = sellerLabel;
+    document.getElementById("deal-buyer-wallet").textContent = buyerLabel;
+    document.getElementById("deal-seller-wallet").title = deal.seller_wallet || "";
+    document.getElementById("deal-buyer-wallet").title = deal.buyer_wallet || "";
+    renderDealGuide(deal, state.user?.id);
     document.getElementById("deal-nft-name").textContent = deal.nft_name;
     document.getElementById("deal-col-name").textContent = deal.nft_collection_name || "TON NFT";
     renderNFTLinks("deal-nft-links", deal.nft_address);
 
     const aiBadge = document.getElementById("deal-ai-badge");
-    aiBadge.innerHTML = deal.nft_verified
-      ? `<span class="badge badge-gold">Верифицирована • ИИ ${deal.ai_risk_score}/100</span>`
-      : `<span class="badge badge-danger">Не верифицирована • ИИ ${deal.ai_risk_score}/100</span>`;
+    aiBadge.replaceChildren();
+    const aiLabel = document.createElement("span");
+    aiLabel.className = deal.nft_verified ? "badge badge-gold" : "badge badge-danger";
+    aiLabel.textContent = `${deal.nft_verified ? "Проверка пройдена" : "Нет подтверждения"} • ИИ ${Number(deal.ai_risk_score ?? 0)}/100`;
+    aiBadge.appendChild(aiLabel);
     document.getElementById("deal-ai-summary").textContent = deal.ai_summary || "";
 
     document.getElementById("deal-price").textContent = `${deal.price_ton} TON`;
@@ -338,11 +496,15 @@ async function openDealRoom(dealCode) {
       joinBtn.textContent = "🤝 Присоединиться к сделке";
       joinBtn.onclick = async () => {
         if (!state.walletAddress) return tonConnectUI.openModal();
-        await api(`/api/deals/${deal.deal_code}/join`, {
-          method: "POST",
-          body: JSON.stringify({ wallet_address: state.walletAddress }),
-        });
-        openDealRoom(deal.deal_code);
+        try {
+          await api(`/api/deals/${deal.deal_code}/join`, {
+            method: "POST",
+            body: JSON.stringify({ wallet_address: state.walletAddress }),
+          });
+          await openDealRoom(deal.deal_code);
+        } catch (error) {
+          showToast(error.message);
+        }
       };
       actionsEl.appendChild(joinBtn);
     }
@@ -350,7 +512,24 @@ async function openDealRoom(dealCode) {
     if (deal.status === "awaiting_nft" && isSeller) {
       const info = document.createElement("div");
       info.style.cssText = "font-size:12px; color:var(--gold); padding:8px; background:var(--surface-2); border-radius:10px;";
-      info.innerHTML = `Отправьте выбранный NFT на сейф-адрес гаранта:<br/><code style="word-break:break-all;">${deal.escrow_wallet}</code>`;
+      const label = document.createElement("div");
+      label.textContent = "Отправьте выбранный NFT на адрес эскроу:";
+      const address = document.createElement("code");
+      address.className = "escrow-address";
+      address.textContent = deal.escrow_wallet || "Адрес эскроу не получен";
+      const copyAddress = document.createElement("button");
+      copyAddress.type = "button";
+      copyAddress.className = "btn btn-ghost";
+      copyAddress.textContent = "Скопировать адрес эскроу";
+      copyAddress.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(deal.escrow_wallet);
+          showToast("Адрес эскроу скопирован");
+        } catch (_) {
+          showToast("Не удалось скопировать адрес");
+        }
+      });
+      info.append(label, address, copyAddress);
       actionsEl.appendChild(info);
     }
 
@@ -360,7 +539,9 @@ async function openDealRoom(dealCode) {
       payBtn.textContent = `💳 Оплатить ${deal.total_buyer_ton} TON через TON Connect`;
       payBtn.onclick = async () => {
         if (!state.walletAddress) return tonConnectUI.openModal();
-        const nanoAmount = BigInt(Math.round(parseFloat(deal.total_buyer_ton) * 1e9)).toString();
+        let nanoAmount;
+        try { nanoAmount = tonToNano(deal.total_buyer_ton); }
+        catch (error) { return showToast(error.message); }
         await tonConnectUI.sendTransaction({
           validUntil: Math.floor(Date.now() / 1000) + 600,
           messages: [
@@ -468,22 +649,30 @@ async function loadMyDeals() {
       container.textContent = "У вас пока нет сделок.";
       return;
     }
-    container.innerHTML = "";
+    container.replaceChildren();
     data.deals.forEach((d) => {
-      const row = document.createElement("div");
-      row.className = "nft-preview";
-      row.style.cursor = "pointer";
-      row.innerHTML = `
-        <img src="${d.nft_image || "/static/icon.svg"}" alt="NFT"/>
-        <div style="flex:1;">
-          <div style="display:flex; justify-content:space-between;">
-            <strong style="color:var(--text);">${d.nft_name}</strong>
-            <span class="badge badge-gold">${d.price_ton} TON</span>
-          </div>
-          <div style="font-size:11px; color:var(--muted); margin-top:4px;">${d.deal_code} • ${d.status}</div>
-        </div>
-      `;
-      row.onclick = () => openDealRoom(d.deal_code);
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "nft-preview deal-list-row";
+      const image = document.createElement("img");
+      image.src = safeImageUrl(d.nft_image);
+      image.alt = "NFT";
+      const content = document.createElement("span");
+      content.className = "deal-list-content";
+      const heading = document.createElement("span");
+      heading.className = "deal-list-heading";
+      const name = document.createElement("strong");
+      name.textContent = d.nft_name || "TON NFT";
+      const price = document.createElement("span");
+      price.className = "badge badge-gold";
+      price.textContent = `${d.price_ton} TON`;
+      heading.append(name, price);
+      const meta = document.createElement("span");
+      meta.className = "deal-list-meta";
+      meta.textContent = `${d.deal_code} • ${dealStatusLabel(d.status)}`;
+      content.append(heading, meta);
+      row.append(image, content);
+      row.addEventListener("click", () => openDealRoom(d.deal_code));
       container.appendChild(row);
     });
   } catch (e) {
