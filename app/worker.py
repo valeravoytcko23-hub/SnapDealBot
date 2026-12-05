@@ -37,6 +37,10 @@ async def process_blockchain_events() -> None:
         if not event_id or event_lt is None:
             raise RuntimeError("TONAPI event is missing event_id or logical time")
         event_lt = int(event_lt)
+        if event.get("is_scam"):
+            logger.error("TONAPI flagged escrow event %s as scam; skipping automatic business processing", event_id)
+            await db.mark_ton_event_processed(network, escrow_addr, event_id, event_lt)
+            continue
         if await db.is_ton_event_processed(event_id):
             await db.mark_ton_event_processed(network, escrow_addr, event_id, event_lt)
             continue
