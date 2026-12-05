@@ -124,12 +124,30 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
--- Existing installations created before processing was added need the status constraint updated too.
-ALTER TABLE wallet_withdrawals DROP CONSTRAINT IF EXISTS wallet_withdrawals_status_check;
-ALTER TABLE wallet_withdrawals
-    ADD CONSTRAINT wallet_withdrawals_status_check
-    CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review')) NOT VALID;
-ALTER TABLE wallet_withdrawals VALIDATE CONSTRAINT wallet_withdrawals_status_check;
+-- Upgrade older installations once; avoid dropping/revalidating this constraint on every startup.
+DO $
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'wallet_withdrawals'::regclass
+          AND conname = 'wallet_withdrawals_status_check'
+          AND pg_get_constraintdef(oid) LIKE '%processing%'
+    ) THEN
+        ALTER TABLE wallet_withdrawals DROP CONSTRAINT IF EXISTS wallet_withdrawals_status_check;
+        ALTER TABLE wallet_withdrawals
+            ADD CONSTRAINT wallet_withdrawals_status_check
+            CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review')) NOT VALID;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'wallet_withdrawals'::regclass
+          AND conname = 'wallet_withdrawals_status_check'
+          AND NOT convalidated
+    ) THEN
+        ALTER TABLE wallet_withdrawals VALIDATE CONSTRAINT wallet_withdrawals_status_check;
+    END IF;
+END $;
 CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status ON wallet_withdrawals(status, created_at);
 
 CREATE TABLE IF NOT EXISTS wallet_ledger (
