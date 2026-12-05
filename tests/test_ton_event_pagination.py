@@ -173,6 +173,30 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
 
 
 
+    async def test_trace_api_failure_does_not_block_durable_ingestion_cursor(self):
+        from app import worker
+
+        transaction = {"hash": "ABCDEF", "lt": "13"}
+        with patch.object(worker.ton_service, "_escrow_address", "0:" + "2" * 64), \
+             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=12)), \
+             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \
+             patch("app.worker.extract_escrow_transaction_candidate", return_value={"kind": "native"}), \
+             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(return_value=True)), \
+             patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(side_effect=RuntimeError("provider unavailable"))), \
+             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach, \
+             patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
+            await worker.ingest_low_level_ton_transactions()
+
+        attach.assert_awaited_once_with(
+            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64,
+            "abcdef", {}, {}, False, "trace_lookup_error"
+        )
+        checkpoint.assert_awaited_once_with(
+            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64, 13, "abcdef"
+        )
+
+
+
 class RawNftNotificationDecoderTests(unittest.TestCase):
     def test_extracts_only_structurally_complete_ownership_notification(self):
         from app.ton_service import extract_nft_ownership_notification_candidate
