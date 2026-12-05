@@ -1,6 +1,6 @@
+import asyncio
+import unittest
 from contextlib import asynccontextmanager
-
-import pytest
 
 from app.database import Database
 
@@ -32,47 +32,56 @@ class FakePool:
         yield self.connection
 
 
-@pytest.mark.asyncio
-async def test_chain_payout_steps_require_strict_order(monkeypatch):
-    conn = FakeConnection(fetchrow_result=None)
-    db = Database()
-    db.pool = FakePool(conn)
+class ChainPayoutSafetyTests(unittest.TestCase):
+    def test_chain_payout_steps_require_strict_order(self):
+        async def run():
+            conn = FakeConnection(fetchrow_result=None)
+            db = Database()
+            db.pool = FakePool(conn)
 
-    with pytest.raises(RuntimeError, match="unexpected payout state"):
-        await db.record_chain_payout_step("SD-ABC123", "seller", "seller-tx")
+            with self.assertRaisesRegex(RuntimeError, "unexpected payout state"):
+                await db.record_chain_payout_step("SD-ABC123", "seller", "seller-tx")
 
-    query, args = conn.queries[0]
-    assert "payout_state = $4 RETURNING deal_code" in query
-    assert args == ("SD-ABC123", "seller-tx", "seller_paid", "nft_sent")
+            query, args = conn.queries[0]
+            self.assertIn("payout_state = $4 RETURNING deal_code", query)
+            self.assertEqual(args, ("SD-ABC123", "seller-tx", "seller_paid", "nft_sent"))
+
+        asyncio.run(run())
+
+    def test_chain_payout_completion_requires_all_persisted_steps(self):
+        async def run():
+            conn = FakeConnection(fetchrow_result=None)
+            db = Database()
+            db.pool = FakePool(conn)
+
+            result = await db.complete_deal_payouts(
+                "SD-ABC123", "nft-tx", "seller-tx", "skipped"
+            )
+
+            self.assertIsNone(result)
+            query, args = conn.queries[0]
+            self.assertIn("payout_state = 'fee_paid'", query)
+            self.assertIn("payment_source = 'chain'", query)
+            self.assertIn("nft_payout_tx = $2", query)
+            self.assertIn("ton_payout_tx = $3", query)
+            self.assertIn("fee_payout_tx = $4", query)
+            self.assertEqual(args, ("SD-ABC123", "nft-tx", "seller-tx", "skipped"))
+
+        asyncio.run(run())
+
+    def test_chain_payout_completion_rejects_missing_step_reference(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+
+            with self.assertRaisesRegex(ValueError, "All payout steps"):
+                await db.complete_deal_payouts("SD-ABC123", "nft-tx", "", "skipped")
+
+            self.assertEqual(conn.queries, [])
+
+        asyncio.run(run())
 
 
-@pytest.mark.asyncio
-async def test_chain_payout_completion_requires_all_persisted_steps():
-    conn = FakeConnection(fetchrow_result=None)
-    db = Database()
-    db.pool = FakePool(conn)
-
-    result = await db.complete_deal_payouts(
-        "SD-ABC123", "nft-tx", "seller-tx", "skipped"
-    )
-
-    assert result is None
-    query, args = conn.queries[0]
-    assert "payout_state = 'fee_paid'" in query
-    assert "payment_source = 'chain'" in query
-    assert "nft_payout_tx = $2" in query
-    assert "ton_payout_tx = $3" in query
-    assert "fee_payout_tx = $4" in query
-    assert args == ("SD-ABC123", "nft-tx", "seller-tx", "skipped")
-
-
-@pytest.mark.asyncio
-async def test_chain_payout_completion_rejects_missing_step_reference():
-    conn = FakeConnection()
-    db = Database()
-    db.pool = FakePool(conn)
-
-    with pytest.raises(ValueError, match="All payout steps"):
-        await db.complete_deal_payouts("SD-ABC123", "nft-tx", "", "skipped")
-
-    assert conn.queries == []
+if __name__ == "__main__":
+    unittest.main()
