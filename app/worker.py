@@ -481,6 +481,11 @@ async def process_wallet_withdrawal_jobs() -> None:
                 amount_ton=amount_ton,
                 comment=comment,
             )
+            # Persist the broadcast identifier immediately so a process crash during
+            # recipient indexing still leaves enough evidence for manual recovery.
+            await wallet_service.record_withdrawal_submission(
+                claimed["id"], submitted_tx_hash
+            )
             # A submitted hash is not settlement evidence: require the exact inbound
             # transfer and a finalized trace before releasing the user's locked balance.
             verified_tx_hash = await ton_service.verify_ton_transfer_received(
