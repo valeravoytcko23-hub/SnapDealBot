@@ -210,7 +210,7 @@ async def process_wallet_withdrawal_jobs() -> None:
                 comment=f"SnapDeal withdrawal #{claimed['id']}",
             )
             # Persist the returned hash before treating the locked balance as paid.
-            await wallet_service.mark_withdrawal_paid(claimed["id"], None, tx_hash)
+            await wallet_service.mark_withdrawal_paid(claimed["id"], None, tx_hash, from_worker=True)
             logger.info("Wallet withdrawal %s broadcast and recorded", claimed["id"])
         except Exception as exc:
             logger.exception("Withdrawal %s requires manual reconciliation", claimed["id"])
