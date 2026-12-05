@@ -559,7 +559,7 @@ class WalletService:
                     admin_id, str(withdrawal_id), note[:500], str(row["user_id"]),
                 )
 
-    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str, from_worker: bool = False) -> None:
+    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str, from_worker: bool = False) -> dict:
         pool = self._pool()
         if not tx_hash or len(tx_hash.strip()) < 16:
             raise ValueError("Укажите подтверждённый hash TON-транзакции")
@@ -573,6 +573,32 @@ class WalletService:
                 else:
                     automation_enabled = settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED
                     allowed = row["status"] == "manual_review" or (row["status"] == "approved" and not automation_enabled)
+                    if allowed and admin_id is not None and Decimal(str(row["amount_ton"])) >= settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON:
+                        approvals = await conn.fetch(
+                            """SELECT admin_user_id FROM wallet_withdrawal_approvals
+                               WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
+                        )
+                        admin_ids = {int(item["admin_user_id"]) for item in approvals}
+                        if len(admin_ids) < 2:
+                            await conn.execute(
+                                """INSERT INTO wallet_withdrawal_approvals(withdrawal_id,admin_user_id,note)
+                                   VALUES($1,$2,$3) ON CONFLICT(withdrawal_id,admin_user_id) DO NOTHING""",
+                                withdrawal_id, admin_id, "Подтверждение ручной фиксации выплаты",
+                            )
+                            approvals = await conn.fetch(
+                                """SELECT admin_user_id FROM wallet_withdrawal_approvals
+                                   WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
+                            )
+                            admin_ids = {int(item["admin_user_id"]) for item in approvals}
+                            if len(admin_ids) < 2:
+                                await conn.execute(
+                                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                                       VALUES($1,'withdrawal_manual_payment_first_approval','withdrawal',$2,
+                                              jsonb_build_object('amount_ton',$3::text,'tx_hash',$4::text))""",
+                                    admin_id, str(withdrawal_id), str(row["amount_ton"]), tx_hash.strip(),
+                                )
+                                return {"status": "awaiting_second_approval", "approvals": len(admin_ids),
+                                        "required_approvals": 2}
                 if not allowed:
                     raise ValueError("Заявка не ожидает ручного подтверждения выплаты")
                 await conn.execute(
@@ -591,6 +617,7 @@ class WalletService:
                            VALUES($1,'mark_withdrawal_paid','withdrawal',$2,jsonb_build_object('tx_hash',$3::text))""",
                         admin_id, str(withdrawal_id), tx_hash.strip(),
                     )
+                return {"status": "paid"}
 
 
     async def mark_stale_withdrawals_for_review(self) -> int:
