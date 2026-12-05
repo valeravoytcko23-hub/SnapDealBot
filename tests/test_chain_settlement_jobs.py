@@ -5,6 +5,42 @@ from app import worker
 
 
 class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_finalized_wallet_deposit_intent_uses_idempotent_credit_path(self):
+        candidate = {
+            "kind": "native_ton_transfer",
+            "comment": "SDW-0123456789ABCDEF",
+            "sender": "sender-wallet",
+            "amount_nano": "2000000000",
+        }
+        credited = {"status": "credited", "user_id": 123}
+        with patch.object(worker.db, "get_finalized_ton_candidate", new=AsyncMock(
+            return_value={"candidate": candidate, "trace_is_finalized": True}
+        )), patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock(return_value=credited)) as credit, \
+             patch.object(worker.db, "apply_verified_ton_candidate", new=AsyncMock()) as apply:
+            await worker.apply_finalized_candidate("testnet", "escrow", "wallet-deposit-tx")
+
+        credit.assert_awaited_once()
+        self.assertEqual(credit.await_args.args[:3], (
+            "wallet-deposit-tx", "SDW-0123456789ABCDEF", "sender-wallet"
+        ))
+        self.assertEqual(str(credit.await_args.args[3]), "2")
+        self.assertTrue(credit.await_args.kwargs["allow_credit"])
+        apply.assert_not_awaited()
+
+    async def test_unfinalized_wallet_deposit_is_not_credited(self):
+        candidate = {
+            "kind": "native_ton_transfer",
+            "comment": "SDW-0123456789ABCDEF",
+            "sender": "sender-wallet",
+            "amount_nano": "2000000000",
+        }
+        with patch.object(worker.db, "get_finalized_ton_candidate", new=AsyncMock(
+            return_value={"candidate": candidate, "trace_is_finalized": False}
+        )), patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit:
+            await worker.apply_finalized_candidate("testnet", "escrow", "pending-deposit-tx")
+        credit.assert_not_awaited()
+
     async def test_pending_chain_payout_is_claimed_and_finalized(self):
         deal = {
             "deal_code": "SD-ABC123",
