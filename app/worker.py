@@ -435,6 +435,7 @@ async def process_wallet_payout_jobs() -> None:
                 if not await ton_service.is_nft_owned_by_escrow(deal["nft_address"]):
                     raise RuntimeError("NFT is no longer owned by escrow wallet")
                 nft_tx = await ton_service.transfer_nft(deal["nft_address"], deal["buyer_wallet"])
+                await db.record_wallet_nft_submission(deal_code, nft_tx)
                 await asyncio.sleep(4)
                 nft_info = await ton_service.get_nft_info(deal["nft_address"])
                 if not addresses_equal(nft_info.get("owner_address"), deal["buyer_wallet"]):
