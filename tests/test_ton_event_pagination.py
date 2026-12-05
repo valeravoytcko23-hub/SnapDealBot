@@ -152,9 +152,6 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
                  "transaction": {"success": True, "aborted": False},
                  "children": [],
              })), \
-             patch.object(worker.ton_service, "fetch_trace_finality", new=AsyncMock(return_value={
-                 "in_progress": False, "last_slice_id": 123,
-             })), \
              patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as trace_evidence, \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint, \
              patch.object(worker.wallet_service, "credit_deposit", new=AsyncMock()) as credit, \
@@ -274,37 +271,78 @@ class TraceFinalityValidationTests(unittest.TestCase):
     def setUp(self):
         self.trace = {
             "emulated": False,
-            "transaction": {"success": True, "aborted": False},
+            "transaction": {
+                "success": True, "aborted": False,
+                "out_msgs": [{"msg_type": "ext_out_msg"}],
+            },
             "children": [
-                {"emulated": False, "transaction": {"success": True, "aborted": False}, "children": []}
+                {
+                    "emulated": False,
+                    "transaction": {
+                        "success": True, "aborted": False,
+                        "out_msgs": [],
+                    },
+                    "children": [],
+                }
             ],
         }
-        self.finality = {"in_progress": False, "last_slice_id": 123}
 
-    def test_accepts_only_finalized_non_emulated_successful_trace(self):
+    def test_accepts_finalized_non_emulated_trace_tree(self):
         from app.ton_service import validate_finalized_trace
 
-        self.assertEqual(validate_finalized_trace(self.trace, self.finality), (True, "finalized"))
+        self.assertEqual(validate_finalized_trace(self.trace), (True, "finalized"))
 
-    def test_rejects_pending_emulated_and_failed_child_trace(self):
+    def test_rejects_emulated_failed_and_incomplete_traces(self):
         from app.ton_service import validate_finalized_trace
 
-        self.assertFalse(validate_finalized_trace(
-            self.trace, {"in_progress": True, "last_slice_id": None}
-        )[0])
-        self.assertFalse(validate_finalized_trace(
-            {**self.trace, "emulated": True}, self.finality
-        )[0])
+        self.assertFalse(validate_finalized_trace({**self.trace, "emulated": True})[0])
         failed = {
             **self.trace,
-            "children": [{"emulated": False, "transaction": {"success": False, "aborted": True}, "children": []}],
+            "children": [{
+                "emulated": False,
+                "transaction": {"success": False, "aborted": True, "out_msgs": []},
+                "children": [],
+            }],
         }
-        self.assertFalse(validate_finalized_trace(failed, self.finality)[0])
-        self.assertFalse(validate_finalized_trace(
-            self.trace, {"in_progress": False, "last_slice_id": None}
-        )[0])
+        self.assertFalse(validate_finalized_trace(failed)[0])
+        missing_out_msgs = {
+            **self.trace,
+            "transaction": {"success": True, "aborted": False},
+        }
+        self.assertEqual(
+            validate_finalized_trace(missing_out_msgs),
+            (False, "trace_structure_incomplete"),
+        )
 
+    def test_rejects_unresolved_internal_messages_at_any_depth(self):
+        from app.ton_service import validate_finalized_trace
 
+        pending_root = {
+            **self.trace,
+            "transaction": {
+                "success": True, "aborted": False,
+                "out_msgs": [{"msg_type": "int_msg"}],
+            },
+        }
+        self.assertEqual(
+            validate_finalized_trace(pending_root),
+            (False, "trace_has_pending_internal_messages"),
+        )
+        pending_child = {
+            **self.trace,
+            "children": [{
+                "emulated": False,
+                "transaction": {
+                    "success": True, "aborted": False,
+                    "out_msgs": [{"msg_type": "int_msg"}],
+                },
+                "children": [],
+            }],
+        }
+        self.assertEqual(
+            validate_finalized_trace(pending_child),
+            (False, "trace_has_pending_internal_messages"),
+        )
 
 
 class PendingTraceRefreshTests(unittest.IsolatedAsyncioTestCase):
@@ -313,23 +351,22 @@ class PendingTraceRefreshTests(unittest.IsolatedAsyncioTestCase):
 
         trace = {
             "emulated": False,
-            "transaction": {"success": True, "aborted": False},
+            "transaction": {"success": True, "aborted": False, "out_msgs": []},
             "children": [],
         }
-        finality = {"in_progress": False, "last_slice_id": 321}
+        evidence = {"method": "tonapi_trace_structure", "finalized": True}
         with patch.object(worker.ton_service, "_escrow_address", "0:" + "2" * 64), \
              patch.object(worker.db, "get_ton_candidates_needing_trace_refresh", new=AsyncMock(
                  return_value=[{"transaction_hash": "abc123"}]
              )) as pending, \
              patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(return_value=trace)), \
-             patch.object(worker.ton_service, "fetch_trace_finality", new=AsyncMock(return_value=finality)), \
              patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach:
             await worker.refresh_pending_ton_trace_evidence()
 
         pending.assert_awaited_once()
         attach.assert_awaited_once_with(
             worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64,
-            "abc123", trace, finality, True, "finalized"
+            "abc123", trace, evidence, True, "finalized"
         )
 
 
