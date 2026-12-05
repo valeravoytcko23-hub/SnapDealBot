@@ -473,13 +473,24 @@ async def process_wallet_withdrawal_jobs() -> None:
         if not claimed:
             continue
         try:
-            tx_hash = await ton_service.transfer_ton(
+            amount_ton = Decimal(str(claimed["amount_ton"]))
+            comment = f"SnapDeal withdrawal #{claimed['id']}"
+            await ton_service.transfer_ton(
                 destination_wallet=claimed["destination_wallet"],
-                amount_ton=Decimal(str(claimed["amount_ton"])),
-                comment=f"SnapDeal withdrawal #{claimed['id']}",
+                amount_ton=amount_ton,
+                comment=comment,
             )
-            # Persist the returned hash before treating the locked balance as paid.
-            await wallet_service.mark_withdrawal_paid(claimed["id"], None, tx_hash, from_worker=True)
+            # A submitted hash is not settlement evidence: require the exact inbound
+            # transfer and a finalized trace before releasing the user's locked balance.
+            verified_tx_hash = await ton_service.verify_ton_transfer_received(
+                claimed["destination_wallet"],
+                amount_ton,
+                comment,
+                expected_sender=ton_service.escrow_address,
+            )
+            await wallet_service.mark_withdrawal_paid(
+                claimed["id"], None, verified_tx_hash, from_worker=True
+            )
             logger.info("Wallet withdrawal %s broadcast and recorded", claimed["id"])
         except Exception as exc:
             logger.exception("Withdrawal %s requires manual reconciliation", claimed["id"])
