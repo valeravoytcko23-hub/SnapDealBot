@@ -418,7 +418,12 @@ class TonService:
         )
         if on_step:
             await on_step("nft", nft_tx)
-        await asyncio.sleep(3)
+        await asyncio.sleep(4)
+        nft_info = await self.get_nft_info(deal["nft_address"])
+        if not addresses_equal(nft_info.get("owner_address"), deal["buyer_wallet"]):
+            raise RuntimeError(
+                "NFT transfer was submitted but buyer ownership is not confirmed; seller payment is paused"
+            )
 
         seller_amount = Decimal(str(deal["price_ton"]))
         ton_tx = await self.transfer_ton(
