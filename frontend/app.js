@@ -1114,7 +1114,24 @@ async function loadAdminPanel() {
         try { await api(`/api/admin/disputes/${d.id}/resolve`,{method:"POST",body:JSON.stringify({decision:"return_to_seller",resolution})}); showToast("Спор разрешён; NFT ожидает возврата продавцу"); loadWallet(); }
         catch(e){showToast(e.message);}
       };
-      row.append(info,continueBtn,returnBtn); dEl.appendChild(row);
+      const evidenceBtn = document.createElement("button");
+      evidenceBtn.className = "btn btn-ghost";
+      evidenceBtn.textContent = "Переписка";
+      evidenceBtn.onclick = async () => {
+        evidenceBtn.disabled = true;
+        try {
+          const result = await api("/api/admin/disputes/" + d.id + "/messages");
+          const transcript = (result.messages || []).map((m) =>
+            new Date(m.created_at).toLocaleString() + " · " + (m.username || m.sender_id) + ": " + m.body
+          ).join("\n\n");
+          window.alert(transcript || "В споре пока нет сообщений.");
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          evidenceBtn.disabled = false;
+        }
+      };
+      row.append(info,evidenceBtn,continueBtn,returnBtn); dEl.appendChild(row);
     });
     if (!disputes.disputes.length) dEl.textContent = "Открытых споров нет.";
   } catch (_) { panel.classList.add("hidden"); }
