@@ -53,6 +53,8 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         }
         completed = {**deal, "status": "completed"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
              patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()) as stale, \
              patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[{**deal, "payout_state": "pending"}])), \
              patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=deal)) as claim, \
@@ -72,6 +74,8 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_uncertain_chain_payout_is_quarantined_not_retried(self):
         deal = {"deal_code": "SD-ABC123", "payout_state": "pending"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
              patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=deal)), \
@@ -93,6 +97,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         }
         returned = {**deal, "status": "refunded"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)) as claim, \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
@@ -113,6 +118,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def test_refund_with_unverified_ownership_goes_to_manual_review(self):
         deal = {"deal_code": "SD-ABC123", "nft_address": "nft", "seller_wallet": "seller"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)), \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=False)), \
