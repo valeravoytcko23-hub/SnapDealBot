@@ -27,6 +27,7 @@ class Settings(BaseSettings):
     ADMIN_TG_IDS: str = ""
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
+    TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
 
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
     MIN_COMMISSION_TON: Decimal = Decimal("0.2")
