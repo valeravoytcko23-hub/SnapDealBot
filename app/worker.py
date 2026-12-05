@@ -401,6 +401,7 @@ async def process_nft_refund_jobs() -> None:
             tx_hash = await ton_service.transfer_nft(
                 claimed["nft_address"], claimed["seller_wallet"]
             )
+            await db.record_nft_refund_submission(deal_code, tx_hash)
             await asyncio.sleep(4)
             nft_info = await ton_service.get_nft_info(claimed["nft_address"])
             if not addresses_equal(nft_info.get("owner_address"), claimed["seller_wallet"]):
