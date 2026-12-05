@@ -16,8 +16,7 @@ from app.database import db
 from app.security import get_current_tg_user
 from app.ton_service import ton_service
 from app.ai_service import ai_service
-from app.bot import bot, dp, notify_deal_users
-from app.worker import watcher_loop
+from app.bot import notify_deal_users
 from app.wallet_service import wallet_service
 from app.ton_service import normalize_ton_address
 
@@ -32,26 +31,16 @@ FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # The web process serves HTTP only. Telegram polling and blockchain jobs
+    # run in the dedicated app.worker_main process to prevent duplicate pollers.
     await db.connect()
     wallet_service.bind(db.pool)
     ton_service.init_wallet()
-
-    stop_event = asyncio.Event()
-    watcher_task = asyncio.create_task(watcher_loop(stop_event))
-
-    polling_task = None
-    if bot:
-        await bot.delete_webhook(drop_pending_updates=True)
-        polling_task = asyncio.create_task(dp.start_polling(bot))
-
-    logger.info("SnapDeal service started")
-    yield
-
-    stop_event.set()
-    watcher_task.cancel()
-    if polling_task:
-        polling_task.cancel()
-    await db.close()
+    logger.info("SnapDeal API service started")
+    try:
+        yield
+    finally:
+        await db.close()
 
 
 app = FastAPI(title="SnapDeal TON NFT Escrow", lifespan=lifespan)

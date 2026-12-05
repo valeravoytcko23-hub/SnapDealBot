@@ -12,7 +12,7 @@ class Settings(BaseSettings):
 
     DATABASE_URL: str = ""
 
-    TON_NETWORK: str = "mainnet"  # mainnet or testnet
+    TON_NETWORK: str = "testnet"  # Safe default; switch only during the approved Mainnet release
     TONAPI_KEY: str = ""
     ESCROW_MNEMONIC: str = ""
     FEE_WALLET: str = ""
