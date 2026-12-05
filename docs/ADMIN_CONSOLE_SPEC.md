@@ -36,12 +36,13 @@ Provide a separate, authenticated operations workspace at `/admin`. The console 
 - All admin financial actions require server-side permission checks, confirmation, reason and immutable audit events.
 - Keep mainnet custody and automated payout switches disabled until testnet, security and reconciliation gates pass.
 
-## Commission policy — pending one parameter
+## Commission policy
 
-- For deals with price **greater than 300 TON**, platform commission is **7%**.
-- For deals at or below **300 TON**, the user specified a fixed commission, but the fixed amount is not yet defined. Confirm whether this is a fixed TON amount or a percentage and its exact value before implementing fee calculations.
-- Fee calculation must be server-authoritative, deterministic, stored on the deal at creation, visible to both parties before confirmation, and covered by boundary tests at 300 TON and just above 300 TON.
-- VIP discounts must not silently alter the agreed fee policy. Define explicitly whether VIP discounts apply to the fixed tier, the 7% tier, or neither before enabling them in production.
+- For deals with price **at or below 300 TON**, platform commission is **5%**, with a **minimum fee of 0.5 TON**.
+- For deals with price **strictly greater than 300 TON**, platform commission is **7%**. The 0.5 TON minimum applies only to the at-or-below-300 TON tier.
+- Boundary behavior: a 300 TON deal uses 5% (15 TON fee); a deal above 300 TON uses 7%.
+- Fee calculation is server-authoritative, deterministic, stored on the deal at creation, visible to both parties before confirmation, and covered by boundary tests.
+- Existing VIP discounts are currently applied after the tier fee is calculated. This behavior is preserved for now; whether VIP discounts should continue to reduce the new 7% tier should be reviewed before production rollout.
 - Gas reserve is a separate line item and must not be presented as platform commission.
 
 ## Security and operations requirements
