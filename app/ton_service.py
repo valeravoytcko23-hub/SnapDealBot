@@ -159,6 +159,33 @@ def extract_escrow_transaction_candidate(
     )
 
 
+def validate_finalized_trace(trace: dict, finality: dict) -> tuple[bool, str]:
+    """Conservative recursive trace gate; requires provider finalization metadata."""
+    if not isinstance(finality, dict):
+        return False, "missing_finality_metadata"
+    if finality.get("in_progress") is not False:
+        return False, "trace_still_in_progress"
+    if finality.get("last_slice_id") is None:
+        return False, "trace_not_finalized"
+    if not isinstance(trace, dict) or trace.get("emulated") is not False:
+        return False, "missing_or_emulated_trace"
+
+    def visit(node: dict) -> bool:
+        if not isinstance(node, dict):
+            return False
+        tx = node.get("transaction")
+        if not isinstance(tx, dict):
+            return False
+        if tx.get("success") is not True or tx.get("aborted") is not False:
+            return False
+        children = node.get("children", [])
+        return isinstance(children, list) and all(visit(child) for child in children)
+
+    if not visit(trace):
+        return False, "trace_contains_failed_or_incomplete_transaction"
+    return True, "finalized"
+
+
 class TonService:
     def __init__(self) -> None:
         self._client: TonapiClient | None = None
@@ -269,6 +296,32 @@ class TonService:
             if not isinstance(data, dict) or not isinstance(data.get("events"), list):
                 raise RuntimeError("Unexpected TONAPI account-events response")
             return data["events"]
+
+    async def fetch_trace(self, transaction_hash: str) -> dict:
+        """Fetch the low-level transaction trace containing this transaction."""
+        if not transaction_hash:
+            raise ValueError("transaction hash is required")
+        url = f"{settings.tonapi_base_url}/v2/traces/{transaction_hash}"
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(url, headers=self._headers())
+            response.raise_for_status()
+            payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("transaction"), dict):
+            raise RuntimeError("Unexpected TONAPI trace response")
+        return payload
+
+    async def fetch_trace_finality(self, transaction_hash: str) -> dict:
+        """Read event lifecycle metadata only; never consume high-level actions."""
+        if not transaction_hash:
+            raise ValueError("transaction hash is required")
+        url = f"{settings.tonapi_base_url}/v2/events/{transaction_hash}"
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(url, headers=self._headers())
+            response.raise_for_status()
+            payload = response.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("in_progress"), bool):
+            raise RuntimeError("TONAPI event metadata lacks trace lifecycle status")
+        return {"in_progress": payload["in_progress"], "last_slice_id": payload.get("last_slice_id")}
 
     async def fetch_escrow_transactions(
         self, limit: int = 100, after_lt: int | None = None
