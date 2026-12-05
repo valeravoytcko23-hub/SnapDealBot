@@ -24,6 +24,16 @@ class FinancialConfigurationTests(unittest.TestCase):
                     with self.assertRaises(ValidationError):
                         Settings(_env_file=None, **{field: value})
 
+    def test_deposit_fee_must_leave_a_positive_user_credit(self):
+        Settings(_env_file=None, WALLET_DEPOSIT_FEE_PERCENT=Decimal("99.999"))
+        for value in (Decimal("-0.01"), Decimal("100"), Decimal("100.01")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None, WALLET_DEPOSIT_FEE_PERCENT=value)
+
+    def test_vip_discount_may_be_one_hundred_percent(self):
+        Settings(_env_file=None, VIP_SILVER_DISCOUNT_PERCENT=Decimal("100"))
+
     def test_referral_rewards_are_capped_at_half_the_fee_per_participant(self):
         Settings(_env_file=None, WALLET_REFERRAL_REWARD_PERCENT=Decimal("50"))
         for value in (Decimal("-0.01"), Decimal("50.01"), Decimal("100")):
