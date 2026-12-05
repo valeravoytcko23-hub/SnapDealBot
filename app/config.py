@@ -28,6 +28,11 @@ class Settings(BaseSettings):
     VIP_GOLD_DISCOUNT_PERCENT: Decimal = Decimal("10")
     VIP_PLATINUM_DISCOUNT_PERCENT: Decimal = Decimal("15")
     ADMIN_TG_IDS: str = ""
+    # JSON object: {"telegram_user_id":["finance","disputes","support","operator"]}.
+    # ADMIN_TG_IDS entries retain full superadmin access for backwards compatibility.
+    ADMIN_ROLE_MAP: str = "{}"
+    NFT_ALLOWED_COLLECTIONS: str = ""
+    NFT_REQUIRE_VERIFIED: bool = False
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
     TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
