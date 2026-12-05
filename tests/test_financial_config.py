@@ -15,7 +15,6 @@ class FinancialConfigurationTests(unittest.TestCase):
     def test_wallet_percentages_reject_negative_and_over_100_values(self):
         for field in (
             "WALLET_DEPOSIT_FEE_PERCENT",
-            "WALLET_REFERRAL_REWARD_PERCENT",
             "VIP_SILVER_DISCOUNT_PERCENT",
             "VIP_GOLD_DISCOUNT_PERCENT",
             "VIP_PLATINUM_DISCOUNT_PERCENT",
@@ -24,6 +23,13 @@ class FinancialConfigurationTests(unittest.TestCase):
                 with self.subTest(field=field, value=value):
                     with self.assertRaises(ValidationError):
                         Settings(_env_file=None, **{field: value})
+
+    def test_referral_rewards_are_capped_at_half_the_fee_per_participant(self):
+        Settings(_env_file=None, WALLET_REFERRAL_REWARD_PERCENT=Decimal("50"))
+        for value in (Decimal("-0.01"), Decimal("50.01"), Decimal("100")):
+            with self.subTest(value=value):
+                with self.assertRaises(ValidationError):
+                    Settings(_env_file=None, WALLET_REFERRAL_REWARD_PERCENT=value)
 
     def test_commission_must_be_positive_and_at_most_100_percent(self):
         for value in (Decimal("0"), Decimal("-1"), Decimal("100.01")):
