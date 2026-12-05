@@ -6,6 +6,29 @@ from app import worker
 
 
 class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_seller_payment_is_paused_until_buyer_owns_nft(self):
+        from app.ton_service import TonService
+
+        service = TonService()
+        deal = {
+            "deal_code": "SD-ABC123",
+            "nft_address": "nft",
+            "buyer_wallet": "buyer",
+            "seller_wallet": "seller",
+            "price_ton": "10",
+            "fee_ton": "0",
+        }
+        with patch.object(service, "transfer_nft", new=AsyncMock(return_value="nft-hash")), \
+             patch.object(service, "get_nft_info", new=AsyncMock(return_value={"owner_address": "seller"})), \
+             patch.object(service, "transfer_ton", new=AsyncMock()) as ton_send, \
+             patch("app.ton_service.addresses_equal", return_value=False), \
+             patch("app.ton_service.asyncio.sleep", new=AsyncMock()):
+            with self.assertRaisesRegex(RuntimeError, "buyer ownership is not confirmed"):
+                await service.execute_atomic_payout(deal)
+
+        ton_send.assert_not_awaited()
+
+
     async def test_finalized_wallet_deposit_intent_uses_idempotent_credit_path(self):
         candidate = {
             "kind": "native_ton_transfer",
