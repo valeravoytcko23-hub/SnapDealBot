@@ -123,6 +123,40 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         review.assert_not_awaited()
         notify.assert_awaited_once()
 
+    async def test_partial_seller_payout_hash_is_persisted_before_fee_failure(self):
+        deal = {
+            "deal_code": "SD-PARTIAL1",
+            "buyer_wallet": "buyer",
+            "seller_wallet": "seller",
+            "nft_address": "nft",
+            "price_ton": "10",
+            "fee_ton": "0.5",
+        }
+        async def submit_then_fail_fee(claimed, on_step):
+            await on_step("nft", "nft-submitted")
+            await on_step("seller", "seller-submitted")
+            raise RuntimeError("fee transfer outcome unknown")
+
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \\
+             patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()), \\
+             patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[deal])), \\
+             patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=deal)), \\
+             patch.object(worker.db, "record_chain_payout_step", new=AsyncMock()) as record_step, \\
+             patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock(side_effect=submit_then_fail_fee)), \\
+             patch.object(worker.db, "complete_deal_payouts", new=AsyncMock()) as finish, \\
+             patch.object(worker.db, "mark_chain_payout_manual_review", new=AsyncMock()) as review, \\
+             patch.object(worker, "notify_deal_users", new=AsyncMock()):
+            await worker.process_chain_payout_jobs()
+
+        self.assertEqual(
+            [(call.args[1], call.args[2]) for call in record_step.await_args_list],
+            [("nft", "nft-submitted"), ("seller", "seller-submitted")],
+        )
+        finish.assert_not_awaited()
+        review.assert_awaited_once_with("SD-PARTIAL1", "fee transfer outcome unknown")
+
     async def test_uncertain_chain_payout_is_quarantined_not_retried(self):
         deal = {"deal_code": "SD-ABC123", "payout_state": "pending"}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
