@@ -219,3 +219,24 @@ ALTER TABLE deal_disputes
     ADD COLUMN IF NOT EXISTS previous_deal_status VARCHAR(32);
 ALTER TABLE deal_disputes
     ADD COLUMN IF NOT EXISTS decision VARCHAR(32);
+
+
+-- Durable TON event ingestion checkpoint and idempotency registry.
+CREATE TABLE IF NOT EXISTS ton_event_checkpoints (
+    network VARCHAR(16) NOT NULL,
+    account TEXT NOT NULL,
+    last_lt BIGINT NOT NULL DEFAULT 0,
+    last_event_id TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (network, account)
+);
+
+CREATE TABLE IF NOT EXISTS ton_processed_events (
+    event_id TEXT PRIMARY KEY,
+    network VARCHAR(16) NOT NULL,
+    account TEXT NOT NULL,
+    event_lt BIGINT NOT NULL,
+    processed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_ton_processed_events_account_lt
+    ON ton_processed_events(network, account, event_lt);
