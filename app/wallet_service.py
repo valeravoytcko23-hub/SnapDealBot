@@ -324,7 +324,8 @@ class WalletService:
                     raise PermissionError("Только участник сделки может открыть спор")
                 allowed = deal["status"] in ("nft_deposited", "awaiting_nft_return")
                 allowed = allowed or (
-                    deal["status"] == "paid" and deal.get("payment_source") == "wallet"
+                    deal["status"] == "paid"
+                    and deal.get("payment_source") in ("wallet", "chain")
                     and deal.get("payout_state") == "pending"
                 )
                 if not allowed:
@@ -500,18 +501,30 @@ class WalletService:
                     next_status = "nft_deposited"
                 if decision == "return_to_seller":
                     if previous == "paid":
-                        if deal.get("payment_source") != "wallet" or deal.get("payout_state") != "pending":
-                            raise ValueError("Выплата уже началась; возврат баланса автоматически невозможен")
-                        buyer_id = deal["buyer_id"]
-                        total = Decimal(str(deal["total_buyer_ton"]))
-                        await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", buyer_id, total)
-                        await conn.execute(
-                            """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
-                               VALUES($1,'dispute_payment_refund',$2,$3,$4,'deal',$5,jsonb_build_object('dispute_id',$6::text,'admin_id',$7::text))""",
-                            buyer_id,total,-total,"dispute-refund-buyer:"+deal["deal_code"],deal["deal_code"],str(dispute_id),str(admin_id),
-                        )
-                        await conn.execute("UPDATE deals SET payout_state='refunded' WHERE deal_code=$1",deal["deal_code"])
-                    next_status = "awaiting_nft_return"
+                        if deal.get("payout_state") != "pending":
+                            raise ValueError("Выплата уже началась; требуется ручная сверка")
+                        if deal.get("payment_source") == "wallet":
+                            buyer_id = deal["buyer_id"]
+                            total = Decimal(str(deal["total_buyer_ton"]))
+                            await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", buyer_id, total)
+                            await conn.execute(
+                                """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
+                                   VALUES($1,'dispute_payment_refund',$2,$3,$4,'deal',$5,jsonb_build_object('dispute_id',$6::text,'admin_id',$7::text))""",
+                                buyer_id,total,-total,"dispute-refund-buyer:"+deal["deal_code"],deal["deal_code"],str(dispute_id),str(admin_id),
+                            )
+                            await conn.execute("UPDATE deals SET payout_state='refunded' WHERE deal_code=$1",deal["deal_code"])
+                        elif deal.get("payment_source") == "chain":
+                            await conn.execute(
+                                """UPDATE deals SET payout_state='manual_review',
+                                   payout_error='Admin selected seller return during dispute; refund requires a separate on-chain transaction'
+                                   WHERE deal_code=$1""",
+                                deal["deal_code"],
+                            )
+                            next_status = "refund_review"
+                        else:
+                            raise ValueError("Неизвестный источник оплаты; требуется ручная сверка")
+                    if next_status != "refund_review":
+                        next_status = "awaiting_nft_return"
                 if decision == "continue" and previous == "awaiting_nft_return":
                     await conn.execute(
                         """UPDATE deals SET status=$2,step_expires_at=NOW()+($3 * INTERVAL '1 minute'),updated_at=NOW()
