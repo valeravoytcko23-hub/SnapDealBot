@@ -177,15 +177,32 @@ def validate_finalized_trace(trace: dict) -> tuple[bool, str]:
         out_msgs = tx.get("out_msgs")
         if not isinstance(out_msgs, list):
             return "trace_structure_incomplete"
+        children = node.get("children")
+        if not isinstance(children, list):
+            return "trace_structure_incomplete"
+
+        # Internal messages are normal in TON multi-account operations. Treat
+        # them as resolved only when a child transaction contains the same
+        # inbound message hash; a bounced or unmatched message is not settled.
+        child_inbound_hashes = set()
+        for child in children:
+            child_tx = child.get("transaction") if isinstance(child, dict) else None
+            child_in = child_tx.get("in_msg") if isinstance(child_tx, dict) else None
+            if isinstance(child_in, dict):
+                msg_hash = child_in.get("hash") or child_in.get("hash_norm")
+                if msg_hash:
+                    child_inbound_hashes.add(str(msg_hash).lower())
+
         for message in out_msgs:
             if not isinstance(message, dict) or not isinstance(message.get("msg_type"), str):
                 return "trace_structure_incomplete"
             if message["msg_type"] == "int_msg":
-                return "trace_has_pending_internal_messages"
+                if message.get("bounced") is True:
+                    return "trace_contains_bounced_internal_message"
+                msg_hash = message.get("hash") or message.get("hash_norm")
+                if not msg_hash or str(msg_hash).lower() not in child_inbound_hashes:
+                    return "trace_has_pending_internal_messages"
 
-        children = node.get("children")
-        if not isinstance(children, list):
-            return "trace_structure_incomplete"
         for child in children:
             reason = visit(child)
             if reason:
@@ -375,6 +392,62 @@ class TonService:
                 raise RuntimeError("TONAPI returned a transaction without LT/hash")
         return transactions
 
+    async def fetch_account_transactions(self, account: str, limit: int = 50) -> list[dict]:
+        """Fetch recent low-level transactions for an arbitrary account."""
+        address = normalize_ton_address(account)
+        url = f"{settings.tonapi_base_url}/v2/blockchain/accounts/{address}/transactions"
+        params = {"limit": min(max(int(limit), 1), 100)}
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(url, params=params, headers=self._headers())
+            response.raise_for_status()
+            payload = response.json()
+        transactions = payload.get("transactions") if isinstance(payload, dict) else None
+        if not isinstance(transactions, list):
+            raise RuntimeError("Unexpected TONAPI account-transactions response")
+        return transactions
+
+    async def verify_ton_transfer_received(
+        self,
+        destination_wallet: str,
+        amount_ton: Decimal,
+        comment: str,
+        *,
+        expected_sender: str | None = None,
+        attempts: int = 8,
+        poll_seconds: float = 3,
+    ) -> str:
+        """Wait for an exact, successful inbound TON transfer and its resolved trace."""
+        destination = normalize_ton_address(destination_wallet)
+        expected_nano = Decimal(str(amount_ton)) * NANO
+        if not expected_nano.is_finite() or expected_nano <= 0:
+            raise ValueError("TON payout amount must be positive and finite")
+        total_attempts = max(1, min(int(attempts), 20))
+        for attempt in range(total_attempts):
+            transactions = await self.fetch_account_transactions(destination, limit=50)
+            for transaction in transactions:
+                candidate = extract_native_ton_transfer_candidate(transaction, destination)
+                if not candidate:
+                    continue
+                if expected_sender and not addresses_equal(candidate.get("sender"), expected_sender):
+                    continue
+                if candidate.get("comment") != comment:
+                    continue
+                if Decimal(str(candidate.get("amount_nano"))) != expected_nano:
+                    continue
+                trace = await self.fetch_trace(candidate["transaction_hash"])
+                finalized, reason = validate_finalized_trace(trace)
+                if finalized:
+                    return candidate["transaction_hash"]
+                logger.info(
+                    "TON transfer candidate %s is not fully resolved yet: %s",
+                    candidate["transaction_hash"], reason,
+                )
+            if attempt + 1 < total_attempts:
+                await asyncio.sleep(max(0.25, min(float(poll_seconds), 10)))
+        raise RuntimeError(
+            f"TON transfer to {destination} was not confirmed with exact amount/comment and resolved trace"
+        )
+
     async def is_nft_owned_by_escrow(self, nft_address: str) -> bool:
         try:
             info = await self.get_nft_info(nft_address)
@@ -433,7 +506,12 @@ class TonService:
         )
         if on_step:
             await on_step("seller", ton_tx)
-        await asyncio.sleep(3)
+        await self.verify_ton_transfer_received(
+            deal["seller_wallet"],
+            seller_amount,
+            f"SnapDeal {deal['deal_code']} payout",
+            expected_sender=self.escrow_address,
+        )
 
         fee_tx = "skipped"
         if fee_amount > 0:
@@ -444,6 +522,13 @@ class TonService:
             )
         if on_step:
             await on_step("fee", fee_tx)
+        if fee_amount > 0:
+            await self.verify_ton_transfer_received(
+                fee_destination,
+                fee_amount,
+                f"SnapDeal {deal['deal_code']} fee",
+                expected_sender=self.escrow_address,
+            )
 
         return nft_tx, ton_tx, fee_tx
 
