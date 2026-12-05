@@ -84,18 +84,26 @@ async def process_blockchain_events() -> None:
                     continue
 
                 match = DEAL_CODE_RE.search(comment)
+                amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
+                amount_ton = (amount_nano / NANO).quantize(Decimal("0.0001"))
+                sender = (ton_transfer.get("sender") or {}).get("address")
                 if not match:
+                    # Do not silently strand transfers sent to the custody address without a valid intent.
+                    try:
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", amount_ton)
+                    except Exception:
+                        logger.exception("Unmatched escrow transfer requires reconciliation: %s", unique_tx_id)
                     continue
 
                 deal_code = match.group(0).upper()
-                amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
-                amount_ton = (amount_nano / NANO).quantize(Decimal("0.0001"))
-
                 # A matching deal code is not enough: only the registered buyer may fund it.
-                sender = (ton_transfer.get("sender") or {}).get("address")
                 candidate = await db.get_deal(deal_code)
                 if not candidate or not addresses_equal(sender, candidate.get("buyer_wallet")):
                     logger.warning("Ignoring payment for %s from unexpected sender %s", deal_code, sender)
+                    try:
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", amount_ton)
+                    except Exception:
+                        logger.exception("Unexpected escrow transfer requires reconciliation: %s", unique_tx_id)
                     continue
 
                 deal = await db.mark_deal_paid(deal_code, unique_tx_id, amount_ton)
