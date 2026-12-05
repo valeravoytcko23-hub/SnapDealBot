@@ -675,6 +675,12 @@ class Database:
                                 await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,updated_at=NOW() WHERE user_id=$1", referrer_id, reward)
                                 await conn.execute("UPDATE wallet_platform_account SET balance_ton=balance_ton-$1 WHERE id=1", reward)
                                 await conn.execute(
+                                    """INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
+                                       VALUES('referral_reward',$1,$2,$3)""",
+                                    -reward, deal_code.upper(),
+                                    f"platform-referral-reward:{uid}:{deal_code.upper()}",
+                                )
+                                await conn.execute(
                                     """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id)
                                        VALUES($1,'referral_reward',$2,$3,'deal',$4)""",
                                     referrer_id, reward, f"referral-reward:{uid}:{deal_code.upper()}", deal_code.upper()
