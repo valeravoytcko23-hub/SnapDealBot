@@ -162,6 +162,13 @@ class TonService:
 
     async def execute_atomic_payout(self, deal: dict, on_step=None) -> tuple[str, str, str]:
         """Send sequential payouts and persist each returned transaction hash before continuing."""
+        fee_amount = Decimal(str(deal["fee_ton"]))
+        fee_destination = ""
+        if fee_amount > 0:
+            if not settings.FEE_WALLET:
+                raise RuntimeError("FEE_WALLET is not configured; refusing to complete a fee-bearing payout")
+            fee_destination = normalize_ton_address(settings.FEE_WALLET)
+
         nft_tx = await self.transfer_nft(
             nft_address=deal["nft_address"],
             destination_wallet=deal["buyer_wallet"],
@@ -180,11 +187,10 @@ class TonService:
             await on_step("seller", ton_tx)
         await asyncio.sleep(3)
 
-        fee_amount = Decimal(str(deal["fee_ton"]))
         fee_tx = "skipped"
-        if settings.FEE_WALLET and fee_amount > 0:
+        if fee_amount > 0:
             fee_tx = await self.transfer_ton(
-                destination_wallet=settings.FEE_WALLET,
+                destination_wallet=fee_destination,
                 amount_ton=fee_amount,
                 comment=f"SnapDeal {deal['deal_code']} fee",
             )

@@ -186,7 +186,11 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.post("/api/wallet")
 async def api_bind_wallet(payload: WalletBindRequest, tg_user: dict = Depends(get_current_tg_user)):
-    user = await db.set_user_wallet(int(tg_user["id"]), payload.wallet_address.strip())
+    try:
+        address = normalize_ton_address(payload.wallet_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    user = await db.set_user_wallet(int(tg_user["id"]), address)
     return {"user": user}
 
 
@@ -216,16 +220,18 @@ async def api_my_deals(tg_user: dict = Depends(get_current_tg_user)):
 @app.post("/api/deals")
 async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(get_current_tg_user)):
     user_id = int(tg_user["id"])
+    try:
+        creator_wallet = normalize_ton_address(payload.creator_wallet)
+        nft_address = normalize_ton_address(payload.nft_address)
+        nft_info = await ton_service.get_nft_info(nft_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     await db.upsert_user(
         user_id=user_id,
         username=tg_user.get("username"),
         first_name=tg_user.get("first_name"),
-        wallet_address=payload.creator_wallet.strip(),
+        wallet_address=creator_wallet,
     )
-    try:
-        nft_info = await ton_service.get_nft_info(payload.nft_address)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
 
     ai_res = await ai_service.analyze_nft_and_terms(
         nft_info=nft_info,
@@ -235,7 +241,7 @@ async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(ge
     deal = await db.create_deal(
         creator_id=user_id,
         creator_role=payload.creator_role,
-        creator_wallet=payload.creator_wallet.strip(),
+        creator_wallet=creator_wallet,
         nft_info=nft_info,
         price_ton=payload.price_ton,
         terms_note=payload.terms_note,
@@ -272,14 +278,19 @@ async def api_join_deal(
     tg_user: dict = Depends(get_current_tg_user),
 ):
     user_id = int(tg_user["id"])
+    try:
+        wallet_address = normalize_ton_address(payload.wallet_address)
+        deal = await db.join_deal(deal_code, user_id, wallet_address)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     await db.upsert_user(
         user_id=user_id,
         username=tg_user.get("username"),
         first_name=tg_user.get("first_name"),
-        wallet_address=payload.wallet_address.strip(),
+        wallet_address=wallet_address,
     )
     try:
-        deal = await db.join_deal(deal_code, user_id, payload.wallet_address.strip())
+        deal = await db.join_deal(deal_code, user_id, wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
