@@ -67,18 +67,19 @@ async def process_blockchain_events() -> None:
                 comment = str(ton_transfer.get("comment") or "").strip()
                 deposit_match = re.search(r"\bSDW-[A-F0-9]{16}\b", comment, re.IGNORECASE)
                 if deposit_match:
-                    if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
-                        logger.warning("Ignoring wallet deposit while mainnet custody is disabled")
-                        continue
                     amount_nano = Decimal(str(ton_transfer.get("amount") or "0"))
                     amount_ton = amount_nano / NANO
                     sender = (ton_transfer.get("sender") or {}).get("address")
+                    custody_allowed = settings.TON_NETWORK.lower() == "testnet" or settings.WALLET_CUSTODY_ENABLED
                     try:
                         credited = await wallet_service.credit_deposit(
-                            unique_tx_id, deposit_match.group(0), sender or "", amount_ton
+                            unique_tx_id, deposit_match.group(0), sender or "", amount_ton,
+                            allow_credit=custody_allowed,
                         )
-                        if credited:
+                        if credited and credited.get("status") == "credited":
                             logger.info("Wallet deposit credited: user=%s amount=%s TON", credited["user_id"], credited["credited_ton"])
+                        elif credited:
+                            logger.warning("Wallet deposit requires review: tx=%s reason=%s", unique_tx_id, credited.get("reason"))
                     except Exception:
                         logger.exception("Wallet deposit processing failed for tx %s", unique_tx_id)
                     continue
@@ -102,7 +103,7 @@ async def process_blockchain_events() -> None:
                 if not candidate or not addresses_equal(sender, candidate.get("buyer_wallet")):
                     logger.warning("Ignoring payment for %s from unexpected sender %s", deal_code, sender)
                     try:
-                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", amount_ton)
+                        await wallet_service.credit_deposit(unique_tx_id, comment[:40] or "NO-COMMENT", sender or "", deposit_amount_ton)
                     except Exception:
                         logger.exception("Unexpected escrow transfer requires reconciliation: %s", unique_tx_id)
                     continue
