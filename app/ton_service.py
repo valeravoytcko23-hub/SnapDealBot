@@ -34,6 +34,68 @@ def addresses_equal(addr1: str | None, addr2: str | None) -> bool:
         return False
 
 
+def extract_native_ton_transfer_candidate(transaction: dict, escrow_address: str) -> dict | None:
+    """Strictly extract a plain TON transfer from a low-level account transaction.
+
+    This is a candidate decoder, not a payment-credit decision: callers must
+    still match the deal/deposit intent, expected sender, amount and business
+    state in the database. Unknown or partially decoded messages fail closed.
+    """
+    if not isinstance(transaction, dict):
+        return None
+    if transaction.get("success") is not True or transaction.get("aborted") is not False:
+        return None
+    if transaction.get("transaction_type") != "TransOrd":
+        return None
+    if transaction.get("raw") is None:
+        return None
+
+    message = transaction.get("in_msg")
+    if not isinstance(message, dict):
+        return None
+    if message.get("msg_type") != "int_msg" or message.get("bounced") is not False:
+        return None
+    if not addresses_equal(message.get("destination"), escrow_address):
+        return None
+    sender = message.get("source")
+    if not sender:
+        return None
+    if str(message.get("op_code") or "").lower() not in {"0x00000000", "0"}:
+        return None
+
+    body = message.get("decoded_body")
+    if not isinstance(body, dict) or not isinstance(body.get("text"), str):
+        return None
+    comment = body["text"].strip()
+    if not comment:
+        return None
+
+    try:
+        amount_nano = Decimal(str(message.get("value")))
+        tx_lt = int(transaction["lt"])
+        tx_hash = str(transaction["hash"]).lower()
+    except (KeyError, ValueError, TypeError, ArithmeticError):
+        return None
+    if not amount_nano.is_finite() or amount_nano <= 0 or tx_lt <= 0 or not tx_hash:
+        return None
+
+    compute = transaction.get("compute_phase")
+    if isinstance(compute, dict) and compute.get("success") is not True:
+        return None
+    action = transaction.get("action_phase")
+    if isinstance(action, dict) and action.get("success") is not True:
+        return None
+
+    return {
+        "transaction_hash": tx_hash,
+        "lt": tx_lt,
+        "sender": sender,
+        "recipient": message["destination"],
+        "amount_nano": amount_nano,
+        "comment": comment,
+    }
+
+
 class TonService:
     def __init__(self) -> None:
         self._client: TonapiClient | None = None
@@ -144,6 +206,38 @@ class TonService:
             if not isinstance(data, dict) or not isinstance(data.get("events"), list):
                 raise RuntimeError("Unexpected TONAPI account-events response")
             return data["events"]
+
+    async def fetch_escrow_transactions(
+        self, limit: int = 100, after_lt: int | None = None
+    ) -> list[dict]:
+        """Fetch low-level account transactions (including raw transaction BOC).
+
+        TONAPI documents this blockchain endpoint separately from its
+        high-level events/actions API. Results are ordered by logical time.
+        """
+        if not self.escrow_address or not settings.TONAPI_KEY:
+            return []
+        url = (
+            f"{settings.tonapi_base_url}/v2/blockchain/accounts/"
+            f"{self.escrow_address}/transactions"
+        )
+        params = {"limit": min(max(int(limit), 1), 1000)}
+        if after_lt is None:
+            params["sort_order"] = "desc"
+        else:
+            params["after_lt"] = int(after_lt)
+            params["sort_order"] = "asc"
+        async with httpx.AsyncClient(timeout=20) as client:
+            response = await client.get(url, params=params, headers=self._headers())
+            response.raise_for_status()
+            payload = response.json()
+        transactions = payload.get("transactions") if isinstance(payload, dict) else None
+        if not isinstance(transactions, list):
+            raise RuntimeError("Unexpected TONAPI blockchain-transactions response")
+        for transaction in transactions:
+            if not isinstance(transaction, dict) or transaction.get("lt") is None or not transaction.get("hash"):
+                raise RuntimeError("TONAPI returned a transaction without LT/hash")
+        return transactions
 
     async def is_nft_owned_by_escrow(self, nft_address: str) -> bool:
         try:
