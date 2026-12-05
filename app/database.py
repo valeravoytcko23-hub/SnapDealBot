@@ -25,7 +25,10 @@ class Database:
         schema_path = pathlib.Path(__file__).resolve().parent.parent / "schema.sql"
         sql = schema_path.read_text(encoding="utf-8")
         async with self.pool.acquire() as conn:
-            await conn.execute(sql)
+            async with conn.transaction():
+                # Serialize idempotent schema bootstrap when multiple instances start together.
+                await conn.fetchval("SELECT pg_advisory_xact_lock(734829104)")
+                await conn.execute(sql)
 
     async def close(self) -> None:
         if self.pool:

@@ -79,7 +79,7 @@ class CreateDealRequest(BaseModel):
     creator_role: str = Field(..., pattern="^(seller|buyer)$")
     creator_wallet: str = Field(..., min_length=10, max_length=128)
     nft_address: str = Field(..., min_length=10, max_length=256)
-    price_ton: Decimal = Field(..., gt=Decimal("0.01"))
+    price_ton: Decimal = Field(..., gt=Decimal("0.01"), max_digits=18, decimal_places=6)
     terms_note: str | None = Field(default=None, max_length=500)
 
 
@@ -92,7 +92,7 @@ class AIChatRequest(BaseModel):
 
 
 class WalletWithdrawRequest(BaseModel):
-    amount_ton: Decimal = Field(..., gt=Decimal("0"))
+    amount_ton: Decimal = Field(..., gt=Decimal("0"), max_digits=18, decimal_places=6)
     destination_wallet: str = Field(..., min_length=10, max_length=128)
 
 
