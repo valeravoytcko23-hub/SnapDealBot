@@ -44,20 +44,58 @@ const tonConnectUI = new TON_CONNECT_UI.TonConnectUI({
   buttonRootId: "ton-connect-btn",
 });
 
+async function prepareWalletProof() {
+  try {
+    const result = await api("/api/wallet/proof/challenge", { method: "POST", body: "{}" });
+    await tonConnectUI.setConnectRequestParameters({
+      state: "ready",
+      value: { tonProof: { payload: result.proof.payload } },
+    });
+  } catch (error) {
+    console.error("Unable to prepare TON wallet proof", error);
+    await tonConnectUI.setConnectRequestParameters({ state: "loading" });
+  }
+}
+
+prepareWalletProof();
+
 tonConnectUI.onStatusChange(async (wallet) => {
   if (wallet?.account?.address) {
-    state.walletAddress = wallet.account.address;
-    document.getElementById("prof-wallet").textContent =
-      state.walletAddress.slice(0, 6) + "..." + state.walletAddress.slice(-6);
+    const proof = wallet.connectItems?.tonProof?.proof;
+    if (!proof) {
+      state.walletAddress = "";
+      showToast("Кошелёк не предоставил TON Proof. Переподключите его.");
+      await tonConnectUI.disconnect();
+      await prepareWalletProof();
+      return;
+    }
     try {
-      await api("/api/wallet", {
+      const result = await api("/api/wallet/proof/verify", {
         method: "POST",
-        body: JSON.stringify({ wallet_address: state.walletAddress }),
+        body: JSON.stringify({
+          wallet_address: wallet.account.address,
+          payload: proof.payload,
+          timestamp: proof.timestamp,
+          domain: proof.domain,
+          signature: proof.signature,
+        }),
       });
-    } catch (_) {}
+      if (!result.verified) throw new Error("TON wallet ownership was not verified");
+      state.walletAddress = wallet.account.address;
+      document.getElementById("prof-wallet").textContent =
+        state.walletAddress.slice(0, 6) + "..." + state.walletAddress.slice(-6);
+      showToast("TON-кошелёк подтверждён");
+    } catch (error) {
+      state.walletAddress = "";
+      document.getElementById("prof-wallet").textContent = "Не подтверждён";
+      showToast(error.message || "Не удалось подтвердить TON-кошелёк");
+      await tonConnectUI.disconnect();
+      await prepareWalletProof();
+    }
   } else {
     state.walletAddress = "";
     document.getElementById("prof-wallet").textContent = "Не подключён";
+    await prepareWalletProof();
   }
 });
 
