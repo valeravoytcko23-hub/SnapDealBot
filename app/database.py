@@ -454,6 +454,25 @@ class Database:
                 deal_code.upper(), error[:1000],
             )
 
+    async def mark_stale_chain_payouts_for_review(self, stale_minutes: int = 5) -> int:
+        """Quarantine interrupted broadcasts; never auto-retry a transaction with an unknown outcome."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE deals
+                SET payout_state='manual_review',
+                    payout_error=COALESCE(payout_error, 'Worker stopped during an in-flight chain payout; reconcile on-chain before any retry'),
+                    updated_at=NOW()
+                WHERE status='paid' AND payment_source='chain'
+                  AND payout_state IN ('sending','nft_sent','seller_paid','fee_paid')
+                  AND updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                """,
+                max(1, min(int(stale_minutes), 60)),
+            )
+            return int(result.rsplit(" ", 1)[-1])
+
+
     async def list_chain_payouts_for_review(self, limit: int = 100) -> list[dict]:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
