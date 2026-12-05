@@ -78,14 +78,14 @@ async def ingest_low_level_ton_transactions() -> None:
         if candidate is not None:
             try:
                 trace = await ton_service.fetch_trace(tx_hash)
-                finality = await ton_service.fetch_trace_finality(tx_hash)
-                finalized, reason = validate_finalized_trace(trace, finality)
+                finalized, reason = validate_finalized_trace(trace)
             except Exception:
                 logger.exception("Initial TON trace lookup failed for %s; will retry from inbox", tx_hash)
-                trace, finality = {}, {}
+                trace = {}
                 finalized, reason = False, "trace_lookup_error"
+            trace_evidence = {"method": "tonapi_trace_structure", "finalized": finalized}
             await db.attach_ton_trace_evidence(
-                network, escrow_addr, tx_hash, trace, finality, finalized, reason
+                network, escrow_addr, tx_hash, trace, trace_evidence, finalized, reason
             )
             if candidate.get("kind") == "nft_ownership_assigned":
                 await verify_nft_candidate_owner(
@@ -108,10 +108,10 @@ async def refresh_pending_ton_trace_evidence() -> None:
         tx_hash = str(row["transaction_hash"]).lower()
         try:
             trace = await ton_service.fetch_trace(tx_hash)
-            finality = await ton_service.fetch_trace_finality(tx_hash)
-            finalized, reason = validate_finalized_trace(trace, finality)
+            finalized, reason = validate_finalized_trace(trace)
+            trace_evidence = {"method": "tonapi_trace_structure", "finalized": finalized}
             await db.attach_ton_trace_evidence(
-                network, escrow_addr, tx_hash, trace, finality, finalized, reason
+                network, escrow_addr, tx_hash, trace, trace_evidence, finalized, reason
             )
         except Exception:
             logger.exception("Unable to refresh TON trace evidence for %s", tx_hash)
