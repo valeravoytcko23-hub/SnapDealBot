@@ -184,6 +184,8 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
             "vip_discount_percent": str(vip_discount),
             "wallet_min_deposit_ton": str(settings.WALLET_MIN_DEPOSIT_TON),
             "wallet_min_withdraw_ton": str(settings.WALLET_MIN_WITHDRAW_TON),
+            "wallet_custody_enabled": settings.WALLET_CUSTODY_ENABLED,
+            "payout_automation_enabled": settings.PAYOUT_AUTOMATION_ENABLED,
             "escrow_wallet": ton_service.escrow_address,
             "commission_percent": str(settings.COMMISSION_PERCENT),
             "min_commission_ton": str(settings.MIN_COMMISSION_TON),
@@ -565,6 +567,8 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 @app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
 async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user)
+    if settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED:
+        raise HTTPException(status_code=409, detail="Автоматические выплаты включены. Не отправляйте ручной перевод параллельно с воркером.")
     try:
         await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
         return {"status": "paid"}
