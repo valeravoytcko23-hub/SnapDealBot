@@ -159,30 +159,41 @@ def extract_escrow_transaction_candidate(
     )
 
 
-def validate_finalized_trace(trace: dict, finality: dict) -> tuple[bool, str]:
-    """Conservative recursive trace gate; requires provider finalization metadata."""
-    if not isinstance(finality, dict):
-        return False, "missing_finality_metadata"
-    if finality.get("in_progress") is not False:
-        return False, "trace_still_in_progress"
-    if finality.get("last_slice_id") is None:
-        return False, "trace_not_finalized"
+def validate_finalized_trace(trace: dict) -> tuple[bool, str]:
+    """Apply TonAPI's structural trace-finalization rule, then require tx success."""
     if not isinstance(trace, dict) or trace.get("emulated") is not False:
         return False, "missing_or_emulated_trace"
 
-    def visit(node: dict) -> bool:
-        if not isinstance(node, dict):
-            return False
+    def visit(node: dict) -> str | None:
+        if not isinstance(node, dict) or node.get("emulated") is not False:
+            return "trace_structure_incomplete"
         tx = node.get("transaction")
         if not isinstance(tx, dict):
-            return False
+            return "trace_structure_incomplete"
         if tx.get("success") is not True or tx.get("aborted") is not False:
-            return False
-        children = node.get("children", [])
-        return isinstance(children, list) and all(visit(child) for child in children)
+            return "trace_contains_failed_or_incomplete_transaction"
 
-    if not visit(trace):
-        return False, "trace_contains_failed_or_incomplete_transaction"
+        out_msgs = tx.get("out_msgs")
+        if not isinstance(out_msgs, list):
+            return "trace_structure_incomplete"
+        for message in out_msgs:
+            if not isinstance(message, dict) or not isinstance(message.get("msg_type"), str):
+                return "trace_structure_incomplete"
+            if message["msg_type"] == "int_msg":
+                return "trace_has_pending_internal_messages"
+
+        children = node.get("children")
+        if not isinstance(children, list):
+            return "trace_structure_incomplete"
+        for child in children:
+            reason = visit(child)
+            if reason:
+                return reason
+        return None
+
+    reason = visit(trace)
+    if reason:
+        return False, reason
     return True, "finalized"
 
 
@@ -309,19 +320,6 @@ class TonService:
         if not isinstance(payload, dict) or not isinstance(payload.get("transaction"), dict):
             raise RuntimeError("Unexpected TONAPI trace response")
         return payload
-
-    async def fetch_trace_finality(self, transaction_hash: str) -> dict:
-        """Read event lifecycle metadata only; never consume high-level actions."""
-        if not transaction_hash:
-            raise ValueError("transaction hash is required")
-        url = f"{settings.tonapi_base_url}/v2/events/{transaction_hash}"
-        async with httpx.AsyncClient(timeout=20) as client:
-            response = await client.get(url, headers=self._headers())
-            response.raise_for_status()
-            payload = response.json()
-        if not isinstance(payload, dict) or not isinstance(payload.get("in_progress"), bool):
-            raise RuntimeError("TONAPI event metadata lacks trace lifecycle status")
-        return {"in_progress": payload["in_progress"], "last_slice_id": payload.get("last_slice_id")}
 
     async def fetch_escrow_transactions(
         self, limit: int = 100, after_lt: int | None = None
