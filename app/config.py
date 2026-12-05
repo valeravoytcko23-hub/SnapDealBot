@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     ADMIN_ROLE_MAP: str = "{}"
     NFT_ALLOWED_COLLECTIONS: str = ""
     NFT_REQUIRE_VERIFIED: bool = False
+    # Withdrawals at or above this amount require two distinct finance admins.
+    HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON: Decimal = Decimal("10")
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
     TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
@@ -54,6 +56,13 @@ class Settings(BaseSettings):
     def validate_wallet_percentages(cls, value: Decimal) -> Decimal:
         if not Decimal("0") <= value <= Decimal("100"):
             raise ValueError("Wallet fee and VIP percentages must be between 0 and 100")
+        return value
+
+    @field_validator("HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON")
+    @classmethod
+    def validate_high_value_withdrawal_threshold(cls, value: Decimal) -> Decimal:
+        if value <= 0:
+            raise ValueError("HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON must be positive")
         return value
 
     @field_validator("WALLET_REFERRAL_REWARD_PERCENT")
