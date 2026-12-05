@@ -23,3 +23,10 @@ This change does not switch any live service to Mainnet and does not enable payo
 The worker now uses TONAPI account-event pagination by logical time (`after_lt`, ascending order) after its first bootstrap page. Each fully handled event is recorded in `ton_processed_events` and advances `ton_event_checkpoints` in one Postgres transaction. If an event handler raises, the cursor is not advanced and the next worker iteration retries it. Events still marked `in_progress` stop the page so the scanner does not skip an unfinished trace.
 
 Important limitation: the current payment/NFT business decoder still consumes TONAPI's high-level `actions`. TONAPI documents these actions as best-effort UI abstractions that may change and explicitly advises against using them for protocol-critical logic. This checkpoint improves restart recovery and bounded pagination, but it does **not** make payment recognition production-safe. Before Mainnet funds are accepted, replace the action decoder with low-level transaction/message parsing and trace finalization checks, then test replay and reconciliation against controlled Testnet transactions.
+
+
+## Low-level TON transaction reader
+
+The worker's TON service now also exposes the low-level TONAPI blockchain account-transactions endpoint. It returns transaction records with raw BOC, transaction status, inbound message fields and logical time. A strict pure decoder recognizes only successful, non-aborted ordinary transactions containing a non-bounced internal native-TON message to the escrow account with the standard text-comment opcode and decoded text.
+
+This decoder is deliberately **not wired to credit balances or mark deals paid yet**. Before doing that, controlled Testnet fixtures must confirm the provider's decoded-body representation and raw BOC parsing for real transfers, bounced transfers, malformed comments, NFT transfers and failed traces. Unknown formats must remain uncredited and go to reconciliation. High-level event actions remain the current legacy path until the raw decoder is fully validated and atomically replaces it.
