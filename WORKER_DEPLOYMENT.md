@@ -59,3 +59,6 @@ The complete trace and lifecycle metadata are stored alongside the raw transacti
 
 
 Unfinalized candidate traces are rechecked on subsequent worker iterations (up to 50 per cycle). This prevents a trace that was still in progress at first observation from remaining permanently stale. Failed-child traces remain in manual review rather than being repeatedly treated as pending finalization.
+
+
+If the trace API is temporarily unavailable after the raw transaction has been durably stored, the worker records a `trace_lookup_error` review reason and advances the ingestion cursor. The unresolved candidate is retried from the inbox on later worker cycles, so one provider error does not block ingestion of later account transactions. It remains ineligible for financial approval while trace evidence is missing.
