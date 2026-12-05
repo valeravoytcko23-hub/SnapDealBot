@@ -747,7 +747,7 @@ async function openDealRoom(dealCode) {
       actionsEl.appendChild(cancelBtn);
     }
 
-    if (["nft_deposited", "awaiting_nft_return"].includes(deal.status) || (deal.status === "paid" && deal.payment_source === "wallet" && deal.payout_state === "pending")) {
+    if (["nft_deposited", "awaiting_nft_return"].includes(deal.status) || (deal.status === "paid" && ["wallet", "chain"].includes(deal.payment_source) && deal.payout_state === "pending")) {
       const disputeBtn = document.createElement("button");
       disputeBtn.className = "btn btn-danger";
       disputeBtn.textContent = "⚖️ Открыть спор";
