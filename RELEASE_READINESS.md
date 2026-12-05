@@ -7,6 +7,7 @@
 ## Verified in the repository
 
 - The web process no longer starts Telegram polling or blockchain watcher jobs.
+- The web process no longer initializes the TON signing wallet; `ESCROW_MNEMONIC` is worker-only and the API reads the public `ESCROW_ADDRESS`.
 - A dedicated worker entrypoint owns Telegram polling and blockchain monitoring.
 - TON network defaults to Testnet; custody and payout automation default to disabled.
 - Low-level account transactions are durably ingested into a review-only inbox with transaction hash / logical-time idempotency.
