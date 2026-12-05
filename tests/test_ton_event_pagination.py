@@ -143,7 +143,7 @@ class LowLevelInboxIngestionTests(unittest.IsolatedAsyncioTestCase):
                 "decoded_body": {"text": "SDW-0123456789ABCDEF"},
             },
         }
-        with patch.object(worker.ton_service, "escrow_address", "0:" + "2" * 64), \
+        with patch.object(worker.ton_service, "_escrow_address", "0:" + "2" * 64), \
              patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \
              patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \
              patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(return_value=True)) as store, \
