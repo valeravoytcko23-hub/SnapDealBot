@@ -11,8 +11,8 @@
 - TON wallet binding now requires a short-lived, single-use TON Connect proof with Ed25519 signature, domain and timestamp verification; deal creation/join rejects unverified wallet addresses.
 - A dedicated worker entrypoint owns Telegram polling and blockchain monitoring.
 - TON network defaults to Testnet; custody and payout automation default to disabled.
-- Low-level account transactions are durably ingested into a review-only inbox with transaction hash / logical-time idempotency.
-- Native TON and TEP-62 NFT ownership notifications are decoded as candidates, not as payment approvals.
+- Low-level account transactions are durably ingested into an evidence inbox with transaction hash / logical-time idempotency; only finalized and exactly matched evidence can advance deal state.
+- Native TON and TEP-62 NFT ownership notifications are decoded as candidates; wallet deposits and deal transitions are applied only after their separate database checks.
 - Trace validation follows TonAPI's documented structural finality conditions and rejects missing fields, emulation, failed transactions, and unresolved internal messages.
 - Current NFT owner is checked independently.
 - Candidate-to-deal matching requires exact deal code, buyer, recipient, nanotons amount, NFT item, seller, trace finality, and escrow ownership evidence.
