@@ -62,10 +62,6 @@ app.add_middleware(
 )
 
 
-class WalletProofChallengeRequest(BaseModel):
-    wallet_address: str = Field(..., min_length=10, max_length=128)
-
-
 class WalletProofRequest(BaseModel):
     wallet_address: str = Field(..., min_length=10, max_length=128)
     payload: str = Field(..., min_length=20, max_length=256)
@@ -195,17 +191,13 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
 
 
 @app.post("/api/wallet/proof/challenge")
-async def api_wallet_proof_challenge(payload: WalletProofChallengeRequest, tg_user: dict = Depends(get_current_tg_user)):
-    try:
-        address = normalize_ton_address(payload.wallet_address)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+async def api_wallet_proof_challenge(tg_user: dict = Depends(get_current_tg_user)):
     domain = urlsplit(settings.WEBAPP_URL).netloc
     if not domain:
         raise HTTPException(status_code=503, detail="TON Connect domain is not configured")
     challenge = secrets.token_urlsafe(32)
-    await db.create_wallet_proof_challenge(int(tg_user["id"]), address, challenge, domain)
-    return {"proof": {"address": address, "payload": challenge, "domain": domain}}
+    await db.create_wallet_proof_challenge(int(tg_user["id"]), challenge, domain)
+    return {"proof": {"payload": challenge, "domain": domain}}
 
 
 @app.post("/api/wallet/proof/verify")
@@ -215,7 +207,7 @@ async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = D
         address = normalize_ton_address(payload.wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    challenge = await db.get_wallet_proof_challenge(user_id, address, payload.payload)
+    challenge = await db.get_wallet_proof_challenge(user_id, payload.payload)
     if not challenge:
         raise HTTPException(status_code=401, detail="Wallet proof challenge is missing, expired or already used")
     expected_domain = urlsplit(settings.WEBAPP_URL).netloc
@@ -230,7 +222,7 @@ async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = D
         )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=401, detail="TON wallet proof is invalid") from exc
-    if not await db.consume_wallet_proof_challenge(user_id, address, payload.payload):
+    if not await db.consume_wallet_proof_challenge(user_id, payload.payload):
         raise HTTPException(status_code=409, detail="Wallet proof challenge was already used")
     await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
     user = await db.set_user_wallet(user_id, address)
