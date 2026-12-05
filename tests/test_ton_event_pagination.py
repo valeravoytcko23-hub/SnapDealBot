@@ -119,6 +119,62 @@ class RawTonTransactionDecoderTests(unittest.TestCase):
             extract_native_ton_transfer_candidate(tx, "0:" + "2" * 64)
         )
 
+    def test_decodes_documented_tonapi_text_message_shape(self):
+        import base64
+        from app.ton_service import extract_native_ton_transfer_candidate
+
+        comment = "SDW-0123456789ABCDEF"
+        transaction = {
+            "hash": "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=",
+            "lt": "12346",
+            "type": "TransOrd",
+            "success": True,
+            "aborted": False,
+            "raw": "te6ccgEBAQEAAgAAAA==",
+            "in_msg": {
+                "bounced": False,
+                "source": "0:" + "1" * 64,
+                "destination": "0:" + "2" * 64,
+                "value": "1500000000",
+                "msg_data": {
+                    "@type": "msg.dataText",
+                    "text": base64.b64encode(comment.encode()).decode(),
+                },
+            },
+        }
+
+        candidate = extract_native_ton_transfer_candidate(
+            transaction, "0:" + "2" * 64
+        )
+        self.assertIsNotNone(candidate)
+        self.assertEqual(candidate["comment"], comment)
+        self.assertEqual(candidate["transaction_hash"], transaction["hash"])
+        self.assertEqual(candidate["amount_nano"], Decimal("1500000000"))
+
+    def test_documented_tonapi_shape_still_fails_closed_on_decode_error(self):
+        from app.ton_service import extract_native_ton_transfer_candidate
+
+        transaction = {
+            "hash": "A" * 64,
+            "lt": "12347",
+            "type": "TransOrd",
+            "success": True,
+            "aborted": False,
+            "raw": "boc",
+            "in_msg": {
+                "bounced": False,
+                "source": "0:" + "1" * 64,
+                "destination": "0:" + "2" * 64,
+                "value": "1500000000",
+                "message": "SDW-0123456789ABCDEF",
+                "message_decode_error": "decode failed",
+                "op_code": "0x00000000",
+            },
+        }
+        self.assertIsNone(
+            extract_native_ton_transfer_candidate(transaction, "0:" + "2" * 64)
+        )
+
 
 
 
