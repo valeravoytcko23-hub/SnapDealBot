@@ -14,6 +14,7 @@ class Settings(BaseSettings):
 
     TON_NETWORK: str = "mainnet"  # mainnet or testnet
     TONAPI_KEY: str = ""
+    GETGEMS_API_KEY: str = ""
     ESCROW_MNEMONIC: str = ""
     FEE_WALLET: str = ""
     WALLET_DEPOSIT_ADDRESS: str = ""
