@@ -61,6 +61,11 @@ Unresolved traces (including provider lookup failures, incomplete trace structur
 
 If the trace API is temporarily unavailable after the raw transaction has been durably stored, the worker records trace_lookup_error and advances the ingestion cursor. The unresolved candidate is retried from the inbox on later worker cycles, so one provider error does not block ingestion of later account transactions. It remains ineligible for financial approval while trace evidence is missing.
 
+
+## Review-only deal matching
+
+Once the trace is structurally finalized, the worker compares candidate evidence with the deal table but does not update deal state. Native TON payment candidates require the deal code in the comment, the registered buyer wallet as sender, the escrow address as recipient, the deal in `nft_deposited`, and an exact nanotons match to `total_buyer_ton`. NFT candidates require a finalized trace, a separately verified current escrow owner, the exact NFT item address, the seller wallet as previous owner, and an `awaiting_nft` deal. Results are stored as `pending`, `matched`, `unmatched`, or `manual_review` in the inbox. A `matched` result is evidence for an authorized settlement workflow only; it does not credit balances, mark a deal paid, or initiate a payout.
+
 ## Independent NFT owner verification
 
 For each recognized TEP-62 ownership notification, the worker separately reads the NFT item's current owner through the NFT API and stores the owner address plus a boolean indicating whether the escrow address is the current owner. Failed lookups and transfers not yet reflected by the indexer remain unverified and are retried on later worker cycles. This is not a deal approval: the previous owner must still match the seller wallet recorded on the deal, and the NFT item must match the deal's expected NFT address before any deal transition.
