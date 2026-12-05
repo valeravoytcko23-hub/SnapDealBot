@@ -30,8 +30,12 @@ class Settings(BaseSettings):
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
 
+    # Deal price <= threshold: 5% with a 0.5 TON minimum.
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
-    MIN_COMMISSION_TON: Decimal = Decimal("0.2")
+    MIN_COMMISSION_TON: Decimal = Decimal("0.5")
+    # Deal price strictly above threshold: 7%, without the lower-tier minimum.
+    LARGE_DEAL_COMMISSION_THRESHOLD_TON: Decimal = Decimal("300")
+    LARGE_DEAL_COMMISSION_PERCENT: Decimal = Decimal("7")
     GAS_RESERVE_TON: Decimal = Decimal("0.15")
     STEP_TIMEOUT_MINUTES: int = 20
 
@@ -53,10 +57,21 @@ class Settings(BaseSettings):
 
     def calculate_deal_amounts(self, price_ton: Decimal) -> dict[str, Decimal]:
         price = Decimal(str(price_ton)).quantize(Decimal("0.0001"))
-        raw_fee = (price * self.COMMISSION_PERCENT / Decimal("100")).quantize(
-            Decimal("0.0001"), rounding=ROUND_UP
-        )
-        fee = max(raw_fee, self.MIN_COMMISSION_TON)
+        if price <= 0:
+            raise ValueError("Deal price must be positive")
+
+        if price > self.LARGE_DEAL_COMMISSION_THRESHOLD_TON:
+            commission_percent = self.LARGE_DEAL_COMMISSION_PERCENT
+            fee = (price * commission_percent / Decimal("100")).quantize(
+                Decimal("0.0001"), rounding=ROUND_UP
+            )
+        else:
+            commission_percent = self.COMMISSION_PERCENT
+            raw_fee = (price * commission_percent / Decimal("100")).quantize(
+                Decimal("0.0001"), rounding=ROUND_UP
+            )
+            fee = max(raw_fee, self.MIN_COMMISSION_TON)
+
         gas = self.GAS_RESERVE_TON
         total_buyer = (price + fee + gas).quantize(Decimal("0.0001"))
         return {
