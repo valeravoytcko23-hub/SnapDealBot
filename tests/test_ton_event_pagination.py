@@ -198,5 +198,42 @@ class RawNftNotificationDecoderTests(unittest.TestCase):
         )
 
 
+
+
+class TraceFinalityValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.trace = {
+            "emulated": False,
+            "transaction": {"success": True, "aborted": False},
+            "children": [
+                {"emulated": False, "transaction": {"success": True, "aborted": False}, "children": []}
+            ],
+        }
+        self.finality = {"in_progress": False, "last_slice_id": 123}
+
+    def test_accepts_only_finalized_non_emulated_successful_trace(self):
+        from app.ton_service import validate_finalized_trace
+
+        self.assertEqual(validate_finalized_trace(self.trace, self.finality), (True, "finalized"))
+
+    def test_rejects_pending_emulated_and_failed_child_trace(self):
+        from app.ton_service import validate_finalized_trace
+
+        self.assertFalse(validate_finalized_trace(
+            self.trace, {"in_progress": True, "last_slice_id": None}
+        )[0])
+        self.assertFalse(validate_finalized_trace(
+            {**self.trace, "emulated": True}, self.finality
+        )[0])
+        failed = {
+            **self.trace,
+            "children": [{"emulated": False, "transaction": {"success": False, "aborted": True}, "children": []}],
+        }
+        self.assertFalse(validate_finalized_trace(failed, self.finality)[0])
+        self.assertFalse(validate_finalized_trace(
+            self.trace, {"in_progress": False, "last_slice_id": None}
+        )[0])
+
+
 if __name__ == "__main__":
     unittest.main()
