@@ -233,7 +233,6 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")) as send, \
              patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(return_value="recipient-hash")) as verify, \
              patch.object(worker.wallet_service, "record_withdrawal_submission", new=AsyncMock()) as record, \
-             patch.object(worker.wallet_service, "record_withdrawal_submission", new=AsyncMock()) as record, \
              patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \
              patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
             await worker.process_wallet_withdrawal_jobs()
@@ -267,6 +266,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
              patch.object(worker.wallet_service, "claim_withdrawal", new=AsyncMock(return_value=job)), \
              patch.object(worker.ton_service, "transfer_ton", new=AsyncMock(return_value="submitted-hash")), \
              patch.object(worker.ton_service, "verify_ton_transfer_received", new=AsyncMock(side_effect=RuntimeError("recipient trace pending"))), \
+             patch.object(worker.wallet_service, "record_withdrawal_submission", new=AsyncMock()) as record, \
              patch.object(worker.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as paid, \
              patch.object(worker.wallet_service, "mark_withdrawal_manual_review", new=AsyncMock()) as review:
             await worker.process_wallet_withdrawal_jobs()
