@@ -124,6 +124,12 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Existing installations created before processing was added need the status constraint updated too.
+ALTER TABLE wallet_withdrawals DROP CONSTRAINT IF EXISTS wallet_withdrawals_status_check;
+ALTER TABLE wallet_withdrawals
+    ADD CONSTRAINT wallet_withdrawals_status_check
+    CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review')) NOT VALID;
+ALTER TABLE wallet_withdrawals VALIDATE CONSTRAINT wallet_withdrawals_status_check;
 CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status ON wallet_withdrawals(status, created_at);
 
 CREATE TABLE IF NOT EXISTS wallet_ledger (
