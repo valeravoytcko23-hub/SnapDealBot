@@ -829,6 +829,34 @@ class Database:
                 bool(is_finalized), reason,
             )
 
+    async def get_ton_candidates_needing_trace_refresh(
+        self, network: str, account: str, limit: int = 50
+    ) -> list[dict]:
+        """Return unresolved candidate rows whose trace may still be finalizing."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT transaction_hash
+                FROM ton_transaction_inbox
+                WHERE network=$1 AND account=$2
+                  AND decoded_candidate IS NOT NULL
+                  AND trace_is_finalized=FALSE
+                  AND (
+                    trace_review_reason IS NULL
+                    OR trace_review_reason IN (
+                      'trace_still_in_progress',
+                      'trace_not_finalized',
+                      'missing_finality_metadata'
+                    )
+                  )
+                ORDER BY transaction_lt ASC
+                LIMIT $3
+                """,
+                network.lower(), account, min(max(int(limit), 1), 200),
+            )
+            return [dict(row) for row in rows]
+
     async def get_ton_transaction_cursor(self, network: str, account: str) -> int | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
