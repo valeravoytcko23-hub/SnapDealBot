@@ -54,7 +54,7 @@ async function prepareWalletProof() {
       const result = await api("/api/wallet/proof/challenge", { method: "POST", body: "{}" });
       await tonConnectUI.setConnectRequestParameters({
         state: "ready",
-        value: { tonProof: { payload: result.proof.payload } },
+        value: { tonProof: result.proof.payload },
       });
       walletProofChallengeReady = true;
     } catch (error) {
@@ -75,7 +75,8 @@ prepareWalletProof();
 tonConnectUI.onStatusChange(async (wallet) => {
   if (wallet?.account?.address) {
     walletProofChallengeReady = false;
-    const proof = wallet.connectItems?.tonProof?.proof;
+    const proofItem = wallet.connectItems?.tonProof;
+    const proof = proofItem && "proof" in proofItem ? proofItem.proof : null;
     if (!proof) {
       state.walletAddress = "";
       showToast("Кошелёк не предоставил TON Proof. Переподключите его.");
@@ -88,6 +89,7 @@ tonConnectUI.onStatusChange(async (wallet) => {
         method: "POST",
         body: JSON.stringify({
           wallet_address: wallet.account.address,
+          network: wallet.account.chain,
           payload: proof.payload,
           timestamp: proof.timestamp,
           domain: proof.domain,
