@@ -2,8 +2,8 @@
 
 The API service and background consumers are intentionally separate:
 
-- `app.main:app` serves HTTP and initializes its own database pool and TON read client.
-- `app.worker_main` owns the single Telegram polling loop and the blockchain watcher.
+- `app.main:app` serves HTTP and initializes its own database pool and TON read client. It receives only the public `ESCROW_ADDRESS`; it must not receive `ESCROW_MNEMONIC`.
+- `app.worker_main` owns the single Telegram polling loop, blockchain watcher, and TON signing wallet. Only this service receives `ESCROW_MNEMONIC`.
 - The worker handles SIGINT/SIGTERM, stops polling, cancels the watcher, and closes its database and Telegram connections.
 - Telegram updates are preserved on startup (`drop_pending_updates=False`).
 
@@ -69,3 +69,8 @@ Once the trace is structurally finalized, the worker compares candidate evidence
 ## Independent NFT owner verification
 
 For each recognized TEP-62 ownership notification, the worker separately reads the NFT item's current owner through the NFT API and stores the owner address plus a boolean indicating whether the escrow address is the current owner. Failed lookups and transfers not yet reflected by the indexer remain unverified and are retried on later worker cycles. This is not a deal approval: the previous owner must still match the seller wallet recorded on the deal, and the NFT item must match the deal's expected NFT address before any deal transition.
+
+
+## Escrow signing-key isolation
+
+Set `ESCROW_ADDRESS` to the public address derived from the worker mnemonic on both services. Set `ESCROW_MNEMONIC` only on `snapdeal-worker`; remove it from the web service. Worker startup derives the wallet address and fails if it does not match the configured public address. Never copy the mnemonic into the web service, logs, repository, or support tickets.
