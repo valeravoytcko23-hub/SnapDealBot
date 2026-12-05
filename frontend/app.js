@@ -882,7 +882,7 @@ async function loadAdminPanel() {
       const info = document.createElement("span");
       info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status} · ${w.destination_wallet}`;
       row.appendChild(info);
-      if (w.status === "pending_review") {
+      if (["pending_review","approved"].includes(w.status)) {
         const approve = document.createElement("button"); approve.className = "btn btn-gold"; approve.textContent = "Одобрить";
         approve.onclick = async () => {
           if (!window.confirm("Одобрить вывод? При включённой автоматизации TON будет отправлен автоматически.")) return;
@@ -896,7 +896,7 @@ async function loadAdminPanel() {
           catch(e){showToast(e.message);}
         };
         row.appendChild(reject);
-      } else if (["approved","manual_review"].includes(w.status)) {
+      } else if (w.status === "manual_review" || (w.status === "approved" && !state.config?.payout_automation_enabled)) {
         const paid = document.createElement("button"); paid.className = "btn btn-ghost"; paid.textContent = "Зафиксировать ручную выплату";
         paid.onclick = async () => {
           const tx_hash = window.prompt("Сначала отправьте TON и проверьте адрес/сумму в TON Explorer. Вставьте hash:");
@@ -983,8 +983,8 @@ async function loadAdminPanel() {
 
 document.getElementById("btn-wallet-refresh").addEventListener("click", loadWallet);
 document.getElementById("btn-wallet-deposit").addEventListener("click", async () => {
-  const amount = Number(document.getElementById("wallet-deposit-amount").value || 0);
-  if (amount < 10) return showToast("Минимальное пополнение — 10 TON");
+  const amount = document.getElementById("wallet-deposit-amount").value.trim();
+  if (!amount || Number(amount) < 10) return showToast("Минимальное пополнение — 10 TON");
   try {
     const data = await api("/api/wallet/deposit-intent",{method:"POST",body:JSON.stringify({amount_ton:amount})});
     const intent = data.intent;
@@ -995,8 +995,9 @@ document.getElementById("btn-wallet-deposit").addEventListener("click", async ()
   } catch(e) { showToast(e.message); }
 });
 document.getElementById("btn-wallet-withdraw").addEventListener("click", async () => {
-  const amount_ton = Number(document.getElementById("wallet-withdraw-amount").value || 0);
+  const amount_ton = document.getElementById("wallet-withdraw-amount").value.trim();
   const destination_wallet = document.getElementById("wallet-withdraw-address").value.trim();
+  if (!amount_ton || Number(amount_ton) < 1) return showToast("Минимальный вывод — 1 TON");
   try {
     const data = await api("/api/wallet/withdraw",{method:"POST",body:JSON.stringify({amount_ton,destination_wallet})});
     showToast(`Заявка #${data.withdrawal.id} отправлена на проверку`);
