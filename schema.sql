@@ -278,3 +278,9 @@ ALTER TABLE ton_transaction_inbox
     ADD COLUMN IF NOT EXISTS trace_finality JSONB,
     ADD COLUMN IF NOT EXISTS trace_is_finalized BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS trace_review_reason TEXT;
+
+
+ALTER TABLE ton_transaction_inbox
+    ADD COLUMN IF NOT EXISTS nft_current_owner TEXT,
+    ADD COLUMN IF NOT EXISTS nft_owner_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS nft_owner_review_reason TEXT;
