@@ -235,5 +235,33 @@ class TraceFinalityValidationTests(unittest.TestCase):
         )[0])
 
 
+
+
+class PendingTraceRefreshTests(unittest.IsolatedAsyncioTestCase):
+    async def test_refreshes_unfinalized_trace_evidence(self):
+        from app import worker
+
+        trace = {
+            "emulated": False,
+            "transaction": {"success": True, "aborted": False},
+            "children": [],
+        }
+        finality = {"in_progress": False, "last_slice_id": 321}
+        with patch.object(worker.ton_service, "_escrow_address", "0:" + "2" * 64), \
+             patch.object(worker.db, "get_ton_candidates_needing_trace_refresh", new=AsyncMock(
+                 return_value=[{"transaction_hash": "abc123"}]
+             )) as pending, \
+             patch.object(worker.ton_service, "fetch_trace", new=AsyncMock(return_value=trace)), \
+             patch.object(worker.ton_service, "fetch_trace_finality", new=AsyncMock(return_value=finality)), \
+             patch.object(worker.db, "attach_ton_trace_evidence", new=AsyncMock()) as attach:
+            await worker.refresh_pending_ton_trace_evidence()
+
+        pending.assert_awaited_once()
+        attach.assert_awaited_once_with(
+            worker.settings.TON_NETWORK.lower(), "0:" + "2" * 64,
+            "abc123", trace, finality, True, "finalized"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
