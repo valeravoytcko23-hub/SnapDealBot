@@ -418,15 +418,18 @@ async def api_deal_ai_chat(
     if user_id not in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id")):
         raise HTTPException(status_code=403, detail="Доступ к чату есть только у участников сделки")
 
+    message = payload.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="Сообщение не может быть пустым")
     role = "participant"
     if user_id == deal.get("seller_id"):
         role = "seller"
     elif user_id == deal.get("buyer_id"):
         role = "buyer"
 
-    await db.add_deal_message(deal_code, user_id, f"{role}_ai", payload.message.strip())
+    await db.add_deal_message(deal_code, user_id, f"{role}_ai", message)
     history = await db.get_deal_messages(deal_code)
-    reply = await ai_service.deal_assistant_reply(deal, history, payload.message)
+    reply = await ai_service.deal_assistant_reply(deal, history, message)
     await db.add_deal_message(deal_code, None, "ai", reply)
     return {"reply": reply}
 
