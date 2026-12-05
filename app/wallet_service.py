@@ -1,4 +1,5 @@
 import secrets
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from app.config import settings
 
@@ -71,7 +72,7 @@ class WalletService:
                         normalized_memo, tx_id, sender, gross,
                     )
                     return {"status": "manual_review", "reason": "unknown_memo"}
-                if intent["status"] != "pending" or intent["expires_at"] <= __import__("datetime").datetime.now(__import__("datetime").timezone.utc):
+                if intent["status"] != "pending" or intent["expires_at"] <= datetime.now(timezone.utc):
                     await conn.execute(
                         """INSERT INTO wallet_deposit_reviews(intent_id,memo,chain_tx_id,sender_wallet,received_ton,expected_ton,reason)
                            VALUES($1,$2,$3,$4,$5,$6,'Реквизиты истекли или уже использованы')
@@ -263,9 +264,10 @@ class WalletService:
         pool = self._pool()
         async with pool.acquire() as conn:
             async with conn.transaction():
-                deal = await conn.fetchrow("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", deal_code.upper())
-                if not deal:
+                deal_row = await conn.fetchrow("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", deal_code.upper())
+                if not deal_row:
                     raise ValueError("Сделка не найдена")
+                deal = dict(deal_row)
                 if user_id not in (deal["seller_id"], deal["buyer_id"], deal["creator_id"]):
                     raise PermissionError("Только участник сделки может открыть спор")
                 allowed = deal["status"] in ("nft_deposited", "awaiting_nft_return")
@@ -304,7 +306,7 @@ class WalletService:
         async with pool.acquire() as conn:
             rows = await conn.fetch(
                 """SELECT w.*,u.username FROM wallet_withdrawals w JOIN users u ON u.id=w.user_id
-                   WHERE w.status IN ('pending_review','approved','manual_review') ORDER BY w.created_at LIMIT $1""", limit
+                   WHERE w.status IN ('pending_review','approved','processing','manual_review') ORDER BY w.created_at LIMIT $1""", limit
             )
             return [{"id":r["id"],"user_id":r["user_id"],"username":r["username"],"amount_ton":str(r["amount_ton"]),
                      "destination_wallet":r["destination_wallet"],"status":r["status"],"created_at":r["created_at"].isoformat()} for r in rows]
@@ -361,7 +363,7 @@ class WalletService:
                     row["user_id"], row["amount_ton"], -row["amount_ton"], f"withdrawal-release:{withdrawal_id}", str(withdrawal_id)
                 )
 
-    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int, tx_hash: str) -> None:
+    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str) -> None:
         pool = self._pool()
         if not tx_hash or len(tx_hash.strip()) < 16:
             raise ValueError("Укажите подтверждённый hash TON-транзакции")
@@ -371,7 +373,7 @@ class WalletService:
                 if not row or row["status"] not in ("approved","processing","manual_review"):
                     raise ValueError("Заявка не найдена или не ожидает подтверждения выплаты")
                 await conn.execute(
-                    "UPDATE wallet_withdrawals SET status='paid',payout_tx=$2,reviewed_by=$3,updated_at=NOW() WHERE id=$1",
+                    "UPDATE wallet_withdrawals SET status='paid',payout_tx=$2,reviewed_by=COALESCE($3,reviewed_by),updated_at=NOW() WHERE id=$1",
                     withdrawal_id, tx_hash.strip(), admin_id
                 )
                 await conn.execute("UPDATE wallet_accounts SET locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", row["user_id"], row["amount_ton"])
@@ -381,6 +383,17 @@ class WalletService:
                     row["user_id"], -row["amount_ton"], f"withdrawal-paid:{withdrawal_id}", str(withdrawal_id), tx_hash.strip(), str(admin_id)
                 )
 
+
+    async def mark_stale_withdrawals_for_review(self) -> int:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE wallet_withdrawals SET status='manual_review',
+                   review_note='Воркер перезапустился во время выплаты; проверьте сеть перед повторным действием',
+                   updated_at=NOW()
+                   WHERE status='processing' AND updated_at < NOW()-INTERVAL '10 minutes'"""
+            )
+            return int(result.split()[-1])
 
     async def attach_referral(self, user_id: int, referrer_id: int) -> bool:
         if user_id == referrer_id:
@@ -417,9 +430,10 @@ class WalletService:
                 dispute = await conn.fetchrow("SELECT * FROM deal_disputes WHERE id=$1 FOR UPDATE", dispute_id)
                 if not dispute or dispute["status"] != "open":
                     raise ValueError("Спор не найден или уже закрыт")
-                deal = await conn.fetchrow("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", dispute["deal_code"])
-                if not deal or deal["status"] != "disputed":
+                deal_row = await conn.fetchrow("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", dispute["deal_code"])
+                if not deal_row or deal_row["status"] != "disputed":
                     raise ValueError("Сделка изменилась; требуется ручная сверка")
+                deal = dict(deal_row)
                 previous = dispute["previous_deal_status"] or "nft_deposited"
                 next_status = previous
                 if decision == "return_to_seller":
