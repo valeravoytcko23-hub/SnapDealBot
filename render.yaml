@@ -30,6 +30,8 @@ services:
         value: "false"
       - key: PAYOUT_AUTOMATION_ENABLED
         value: "false"
+      - key: MAINNET_CHAIN_EVENT_PROCESSING_ENABLED
+        value: "false"
       - key: AI_API_KEY
         sync: false
       - key: AI_BASE_URL
