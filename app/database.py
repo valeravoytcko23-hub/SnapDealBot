@@ -770,10 +770,13 @@ class Database:
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT * FROM deal_messages
-                WHERE deal_code = $1
-                ORDER BY created_at ASC
-                LIMIT $2;
+                SELECT * FROM (
+                    SELECT * FROM deal_messages
+                    WHERE deal_code = $1
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT $2
+                ) recent_messages
+                ORDER BY created_at ASC, id ASC;
                 """,
                 deal_code.upper(),
                 limit,
