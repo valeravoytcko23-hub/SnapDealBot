@@ -137,16 +137,16 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             await on_step("seller", "seller-submitted")
             raise RuntimeError("fee transfer outcome unknown")
 
-        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
-             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \\
-             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \\
-             patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()), \\
-             patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[deal])), \\
-             patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=deal)), \\
-             patch.object(worker.db, "record_chain_payout_step", new=AsyncMock()) as record_step, \\
-             patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock(side_effect=submit_then_fail_fee)), \\
-             patch.object(worker.db, "complete_deal_payouts", new=AsyncMock()) as finish, \\
-             patch.object(worker.db, "mark_chain_payout_manual_review", new=AsyncMock()) as review, \\
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()), \
+             patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[deal])), \
+             patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=deal)), \
+             patch.object(worker.db, "record_chain_payout_step", new=AsyncMock()) as record_step, \
+             patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock(side_effect=submit_then_fail_fee)), \
+             patch.object(worker.db, "complete_deal_payouts", new=AsyncMock()) as finish, \
+             patch.object(worker.db, "mark_chain_payout_manual_review", new=AsyncMock()) as review, \
              patch.object(worker, "notify_deal_users", new=AsyncMock()):
             await worker.process_chain_payout_jobs()
 
