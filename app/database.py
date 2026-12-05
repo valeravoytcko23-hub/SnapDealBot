@@ -1231,6 +1231,21 @@ class Database:
             )
             return dict(row) if row else None
 
+    async def record_nft_refund_submission(self, deal_code: str, tx_hash: str) -> None:
+        """Persist the refund broadcast hash before checking recipient ownership."""
+        if not tx_hash or len(tx_hash.strip()) < 16:
+            raise ValueError("Invalid TON NFT refund transaction hash")
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE deals SET refund_tx=$2,updated_at=NOW()
+                   WHERE deal_code=$1 AND status='refund_processing' AND refund_tx IS NULL""",
+                deal_code.upper(), tx_hash.strip(),
+            )
+            if not result.endswith(" 1"):
+                raise ValueError("NFT refund is no longer processing or already has a submission hash")
+
+
 
     async def get_ton_candidates_needing_trace_refresh(
         self, network: str, account: str, limit: int = 50
