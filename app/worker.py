@@ -17,6 +17,30 @@ DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
 async def apply_finalized_candidate(network: str, account: str, transaction_hash: str) -> None:
+    evidence = await db.get_finalized_ton_candidate(network, account, transaction_hash)
+    if not evidence or evidence.get("trace_is_finalized") is not True:
+        return
+    candidate = evidence.get("candidate") or {}
+    if candidate.get("kind") == "native_ton_transfer":
+        memo = str(candidate.get("comment") or "").strip()
+        if re.fullmatch(r"SDW-[A-F0-9]{16}", memo, re.IGNORECASE):
+            try:
+                amount_ton = Decimal(str(candidate["amount_nano"])) / NANO
+                allow_credit = settings.TON_NETWORK.lower() == "testnet" or settings.WALLET_CUSTODY_ENABLED
+                credited = await wallet_service.credit_deposit(
+                    transaction_hash, memo, str(candidate.get("sender") or ""),
+                    amount_ton, allow_credit=allow_credit,
+                )
+                if credited:
+                    logger.info(
+                        "Finalized wallet deposit candidate %s processed with status=%s",
+                        transaction_hash, credited.get("status"),
+                    )
+            except Exception:
+                logger.exception("Finalized wallet deposit %s requires reconciliation", transaction_hash)
+                raise
+            return
+
     result = await db.apply_verified_ton_candidate(network, account, transaction_hash)
     if not result:
         return
@@ -471,7 +495,6 @@ async def watcher_loop(stop_event: asyncio.Event) -> None:
             await ingest_low_level_ton_transactions()
             await refresh_pending_ton_trace_evidence()
             await refresh_pending_nft_owner_evidence()
-            await process_blockchain_events()
             await process_chain_payout_jobs()
             await process_nft_refund_jobs()
             await process_wallet_payout_jobs()
