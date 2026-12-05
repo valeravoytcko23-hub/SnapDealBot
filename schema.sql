@@ -240,3 +240,34 @@ CREATE TABLE IF NOT EXISTS ton_processed_events (
 );
 CREATE INDEX IF NOT EXISTS idx_ton_processed_events_account_lt
     ON ton_processed_events(network, account, event_lt);
+
+
+-- Durable low-level TON transaction evidence inbox. Rows are review-only:
+-- ingestion must never credit a wallet, mark a deal paid, or trigger payouts.
+CREATE TABLE IF NOT EXISTS ton_transaction_inbox (
+    id BIGSERIAL PRIMARY KEY,
+    network VARCHAR(16) NOT NULL,
+    account TEXT NOT NULL,
+    transaction_hash TEXT NOT NULL,
+    transaction_lt BIGINT NOT NULL,
+    raw_transaction JSONB NOT NULL,
+    decoded_candidate JSONB,
+    status VARCHAR(24) NOT NULL DEFAULT 'pending_review'
+      CHECK (status IN ('pending_review','verified','rejected','manual_review')),
+    review_note TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    reviewed_at TIMESTAMPTZ,
+    UNIQUE(network, account, transaction_hash),
+    UNIQUE(network, account, transaction_lt)
+);
+CREATE INDEX IF NOT EXISTS idx_ton_transaction_inbox_review
+    ON ton_transaction_inbox(status, created_at);
+
+CREATE TABLE IF NOT EXISTS ton_transaction_checkpoints (
+    network VARCHAR(16) NOT NULL,
+    account TEXT NOT NULL,
+    last_lt BIGINT NOT NULL DEFAULT 0,
+    last_transaction_hash TEXT,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (network, account)
+);
