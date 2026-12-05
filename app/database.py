@@ -1,3 +1,4 @@
+import json
 import pathlib
 import random
 import string
@@ -783,6 +784,70 @@ class Database:
             )
             return [dict(r) for r in rows]
 
+
+    async def store_ton_transaction_candidate(
+        self, network: str, account: str, transaction: dict, candidate: dict | None
+    ) -> bool:
+        """Persist raw chain evidence once; never apply financial effects here."""
+        assert self.pool is not None
+        tx_hash = str(transaction["hash"]).lower()
+        tx_lt = int(transaction["lt"])
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                INSERT INTO ton_transaction_inbox(
+                    network, account, transaction_hash, transaction_lt,
+                    raw_transaction, decoded_candidate, status
+                )
+                VALUES($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'pending_review')
+                ON CONFLICT(network, account, transaction_hash) DO NOTHING
+                """,
+                network.lower(), account, tx_hash,
+                tx_lt, json.dumps(transaction, default=str),
+                json.dumps(candidate, default=str) if candidate is not None else None,
+            )
+            return result.endswith("1")
+
+    async def get_ton_transaction_cursor(self, network: str, account: str) -> int | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT last_lt FROM ton_transaction_checkpoints WHERE network=$1 AND account=$2",
+                network.lower(), account,
+            )
+            return int(value) if value is not None else None
+
+    async def mark_ton_transaction_ingested(
+        self, network: str, account: str, transaction_lt: int, transaction_hash: str
+    ) -> None:
+        """Advance the low-level inbox cursor only after its raw row is durable."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                exists = await conn.fetchval(
+                    """
+                    SELECT 1 FROM ton_transaction_inbox
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                )
+                if not exists:
+                    raise RuntimeError("Cannot advance TON transaction cursor before persisting evidence")
+                await conn.execute(
+                    """
+                    INSERT INTO ton_transaction_checkpoints(network, account, last_lt, last_transaction_hash)
+                    VALUES($1, $2, $3, $4)
+                    ON CONFLICT(network, account) DO UPDATE
+                    SET last_lt=GREATEST(ton_transaction_checkpoints.last_lt, EXCLUDED.last_lt),
+                        last_transaction_hash=CASE
+                            WHEN EXCLUDED.last_lt >= ton_transaction_checkpoints.last_lt
+                            THEN EXCLUDED.last_transaction_hash
+                            ELSE ton_transaction_checkpoints.last_transaction_hash
+                        END,
+                        updated_at=NOW()
+                    """,
+                    network.lower(), account, int(transaction_lt), transaction_hash.lower(),
+                )
 
     async def get_ton_event_cursor(self, network: str, account: str) -> int | None:
         assert self.pool is not None
