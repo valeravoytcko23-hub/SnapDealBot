@@ -221,6 +221,11 @@ class WalletService:
                     "UPDATE wallet_deposit_reviews SET status='credited',reviewed_by=$2,resolved_at=NOW() WHERE id=$1",
                     review_id,admin_id,
                 )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'credit_deposit_review','deposit_review',$2,jsonb_build_object('chain_tx_id',$3::text,'user_id',$4::text,'credited_ton',$5::text))""",
+                    admin_id, str(review_id), review["chain_tx_id"], str(user_id), str(credited),
+                )
 
     async def summary(self, user_id: int) -> dict:
         pool = self._pool()
@@ -341,6 +346,70 @@ class WalletService:
                 await conn.execute("UPDATE deals SET status='disputed',updated_at=NOW() WHERE deal_code=$1", deal_code.upper())
                 return {"id": dispute["id"], "status": dispute["status"], "created_at": dispute["created_at"].isoformat()}
 
+    async def finance_reconciliation(self, limit: int = 100) -> dict:
+        """Read-only comparison of wallet balances against immutable ledger totals."""
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT a.user_id,a.available_ton,a.locked_ton,
+                          COALESCE(SUM(l.available_delta),0) AS ledger_available,
+                          COALESCE(SUM(l.locked_delta),0) AS ledger_locked
+                   FROM wallet_accounts a
+                   LEFT JOIN wallet_ledger l ON l.user_id=a.user_id
+                   GROUP BY a.user_id,a.available_ton,a.locked_ton
+                   HAVING a.available_ton <> COALESCE(SUM(l.available_delta),0)
+                       OR a.locked_ton <> COALESCE(SUM(l.locked_delta),0)
+                   ORDER BY a.user_id LIMIT $1""", limit,
+            )
+            platform = await conn.fetchrow(
+                """SELECT p.balance_ton,
+                          COALESCE((SELECT SUM(amount_ton) FROM wallet_platform_ledger),0) AS ledger_balance
+                   FROM wallet_platform_account p WHERE p.id=1"""
+            )
+            totals = await conn.fetchrow(
+                """SELECT COALESCE(SUM(available_ton),0) AS available,
+                          COALESCE(SUM(locked_ton),0) AS locked FROM wallet_accounts"""
+            )
+            pending = await conn.fetchrow(
+                """SELECT
+                    (SELECT COUNT(*) FROM wallet_withdrawals WHERE status IN ('processing','manual_review')) AS withdrawals,
+                    (SELECT COUNT(*) FROM deals WHERE payout_state IN ('nft_sending','manual_review')) AS deal_payouts,
+                    (SELECT COUNT(*) FROM deals WHERE status='refund_requested') AS nft_refunds"""
+            )
+            mismatches = [{
+                "user_id": r["user_id"], "available_ton": str(r["available_ton"]),
+                "ledger_available_ton": str(r["ledger_available"]),
+                "locked_ton": str(r["locked_ton"]),
+                "ledger_locked_ton": str(r["ledger_locked"]),
+            } for r in rows]
+            platform_mismatch = bool(platform and platform["balance_ton"] != platform["ledger_balance"])
+            return {
+                "status": "attention_required" if mismatches or platform_mismatch else "balanced",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "user_mismatches": mismatches,
+                "platform": None if not platform else {
+                    "balance_ton": str(platform["balance_ton"]),
+                    "ledger_balance_ton": str(platform["ledger_balance"]),
+                    "mismatch": platform_mismatch,
+                },
+                "totals": {"available_ton": str(totals["available"]), "locked_ton": str(totals["locked"])},
+                "stuck_operations": {k: int(pending[k]) for k in pending.keys()},
+            }
+
+    async def admin_audit_log(self, limit: int = 100) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT a.id,a.admin_user_id,u.username,a.action,a.target_type,a.target_id,a.details,a.created_at
+                   FROM admin_audit_log a JOIN users u ON u.id=a.admin_user_id
+                   ORDER BY a.created_at DESC,a.id DESC LIMIT $1""", limit,
+            )
+            return [{
+                "id": r["id"], "admin_user_id": r["admin_user_id"], "username": r["username"],
+                "action": r["action"], "target_type": r["target_type"], "target_id": r["target_id"],
+                "details": r["details"], "created_at": r["created_at"].isoformat(),
+            } for r in rows]
+
     async def admin_overview(self) -> dict:
         pool = self._pool()
         async with pool.acquire() as conn:
@@ -456,6 +525,12 @@ class WalletService:
                        VALUES($1,'withdrawal_paid',$2,$3,'withdrawal',$4,jsonb_build_object('tx_hash',$5::text,'reviewed_by',$6::text))""",
                     row["user_id"], -row["amount_ton"], f"withdrawal-paid:{withdrawal_id}", str(withdrawal_id), tx_hash.strip(), str(admin_id)
                 )
+                if admin_id is not None:
+                    await conn.execute(
+                        """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                           VALUES($1,'mark_withdrawal_paid','withdrawal',$2,jsonb_build_object('tx_hash',$3::text))""",
+                        admin_id, str(withdrawal_id), tx_hash.strip(),
+                    )
 
 
     async def mark_stale_withdrawals_for_review(self) -> int:
@@ -618,6 +693,11 @@ class WalletService:
                     """UPDATE deal_disputes SET status='resolved',decision=$2,resolution=$3,
                        resolved_by=$4,resolved_at=NOW() WHERE id=$1""",
                     dispute_id, decision, resolution[:2000], admin_id,
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'resolve_dispute','dispute',$2,jsonb_build_object('decision',$3::text,'resolution',$4::text,'deal_code',$5::text))""",
+                    admin_id, str(dispute_id), decision, resolution[:2000], deal["deal_code"],
                 )
 
 
