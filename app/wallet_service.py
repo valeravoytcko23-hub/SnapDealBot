@@ -406,8 +406,8 @@ class WalletService:
         async with pool.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow("SELECT * FROM wallet_withdrawals WHERE id=$1 FOR UPDATE", withdrawal_id)
-                if not row or row["status"] != "pending_review":
-                    raise ValueError("Заявка не найдена или уже обработана")
+                if not row or row["status"] not in ("pending_review", "approved"):
+                    raise ValueError("Заявка не найдена или уже обрабатывается/выплачена")
                 await conn.execute("UPDATE wallet_withdrawals SET status='rejected',reviewed_by=$2,review_note=$3,updated_at=NOW() WHERE id=$1", withdrawal_id, admin_id, note[:500])
                 await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", row["user_id"], row["amount_ton"])
                 await conn.execute(
@@ -416,15 +416,22 @@ class WalletService:
                     row["user_id"], row["amount_ton"], -row["amount_ton"], f"withdrawal-release:{withdrawal_id}", str(withdrawal_id)
                 )
 
-    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str) -> None:
+    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str, from_worker: bool = False) -> None:
         pool = self._pool()
         if not tx_hash or len(tx_hash.strip()) < 16:
             raise ValueError("Укажите подтверждённый hash TON-транзакции")
         async with pool.acquire() as conn:
             async with conn.transaction():
                 row = await conn.fetchrow("SELECT * FROM wallet_withdrawals WHERE id=$1 FOR UPDATE", withdrawal_id)
-                if not row or row["status"] not in ("approved","processing","manual_review"):
-                    raise ValueError("Заявка не найдена или не ожидает подтверждения выплаты")
+                if not row:
+                    raise ValueError("Заявка не найдена")
+                if from_worker:
+                    allowed = row["status"] == "processing"
+                else:
+                    automation_enabled = settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED
+                    allowed = row["status"] == "manual_review" or (row["status"] == "approved" and not automation_enabled)
+                if not allowed:
+                    raise ValueError("Заявка не ожидает ручного подтверждения выплаты")
                 await conn.execute(
                     "UPDATE wallet_withdrawals SET status='paid',payout_tx=$2,reviewed_by=COALESCE($3,reviewed_by),updated_at=NOW() WHERE id=$1",
                     withdrawal_id, tx_hash.strip(), admin_id
