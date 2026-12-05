@@ -56,3 +56,6 @@ A second low-level decoder recognizes the TEP-62 `ownership_assigned` notificati
 For every decoded TON or NFT candidate, the worker fetches the low-level trace (`GET /v2/traces/{transaction_hash}`) and event lifecycle metadata (`GET /v2/events/{transaction_hash}`). It reads only `in_progress` and `last_slice_id` from the event response and never uses high-level actions for financial decisions. A recursive validator requires a non-emulated trace, `in_progress=false`, a non-null finalization slice ID, and every transaction in the trace to report `success=true` and `aborted=false`.
 
 The complete trace and lifecycle metadata are stored alongside the raw transaction. This is evidence for later review, not automatic deal approval. Missing provider data, an emulated trace, a failed child, or an unfinished trace must remain unfinalized. Current NFT ownership and exact deal binding still require independent checks.
+
+
+Unfinalized candidate traces are rechecked on subsequent worker iterations (up to 50 per cycle). This prevents a trace that was still in progress at first observation from remaining permanently stale. Failed-child traces remain in manual review rather than being repeatedly treated as pending finalization.
