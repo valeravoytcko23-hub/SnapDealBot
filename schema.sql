@@ -365,3 +365,20 @@ CREATE TABLE IF NOT EXISTS admin_audit_log (
 );
 CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time ON admin_audit_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_admin_audit_log_target ON admin_audit_log(target_type,target_id,created_at DESC);
+
+
+-- Establish a one-time opening-balance baseline for accounts created before ledger coverage.
+INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
+SELECT a.user_id,'opening_balance',a.available_ton,a.locked_ton,
+       'opening-balance:' || a.user_id::text,'account',a.user_id::text,
+       jsonb_build_object('migration','ledger-reconciliation-baseline')
+FROM wallet_accounts a
+WHERE NOT EXISTS (SELECT 1 FROM wallet_ledger l WHERE l.user_id=a.user_id)
+ON CONFLICT (idempotency_key) DO NOTHING;
+
+INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
+SELECT 'opening_balance',p.balance_ton,'platform-account','platform-opening-balance'
+FROM wallet_platform_account p
+WHERE p.id=1
+  AND NOT EXISTS (SELECT 1 FROM wallet_platform_ledger)
+ON CONFLICT (idempotency_key) DO NOTHING;
