@@ -3,7 +3,9 @@ import hmac
 import json
 import time
 from urllib.parse import parse_qsl
-from fastapi import HTTPException, Header
+
+from fastapi import Header, HTTPException
+
 from app.config import settings
 
 
@@ -24,20 +26,27 @@ def verify_telegram_init_data(init_data: str) -> dict:
     if not settings.BOT_TOKEN:
         raise HTTPException(status_code=503, detail="Telegram authentication is not configured")
 
-    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
-    secret_key = hmac.new(b"WebAppData", settings.BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
-    calculated_hash = hmac.new(secret_key, data_check_string.encode("utf-8"), hashlib.sha256).hexdigest()
+    data_check_string = "\n".join(f"{key}={value}" for key, value in sorted(parsed.items()))
+    secret_key = hmac.new(
+        b"WebAppData", settings.BOT_TOKEN.encode("utf-8"), hashlib.sha256
+    ).digest()
+    calculated_hash = hmac.new(
+        secret_key, data_check_string.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
 
     if not hmac.compare_digest(calculated_hash, received_hash):
         raise HTTPException(status_code=401, detail="Invalid Telegram initData signature")
 
     try:
         auth_date = int(parsed["auth_date"])
-    except (KeyError, TypeError, ValueError):
-        raise HTTPException(status_code=401, detail="Invalid auth_date in initData")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=401, detail="Invalid auth_date in initData") from exc
 
     now = int(time.time())
-    if auth_date > now + 30 or now - auth_date > 86400:
+    max_age = settings.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS
+    if max_age <= 0:
+        raise HTTPException(status_code=503, detail="Telegram initData max age is not configured")
+    if auth_date > now + 30 or now - auth_date > max_age:
         raise HTTPException(status_code=401, detail="Telegram initData has expired")
 
     user_raw = parsed.get("user")

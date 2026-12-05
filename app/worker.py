@@ -14,6 +14,9 @@ DEAL_CODE_RE = re.compile(r"SD-[A-Z0-9]{6}", re.IGNORECASE)
 
 
 async def process_blockchain_events() -> None:
+    if settings.TON_NETWORK.lower() != "testnet" and not settings.MAINNET_CHAIN_EVENT_PROCESSING_ENABLED:
+        logger.error("Mainnet chain event processing is disabled until canonical transaction verification is implemented")
+        return
     events = await ton_service.fetch_escrow_events(limit=100)
     escrow_addr = ton_service.escrow_address
     if not events or not escrow_addr:

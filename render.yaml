@@ -30,6 +30,8 @@ services:
         value: "false"
       - key: PAYOUT_AUTOMATION_ENABLED
         value: "false"
+      - key: MAINNET_CHAIN_EVENT_PROCESSING_ENABLED
+        value: "false"
       - key: AI_API_KEY
         sync: false
       - key: AI_BASE_URL
@@ -39,7 +41,11 @@ services:
       - key: COMMISSION_PERCENT
         value: "5.0"
       - key: MIN_COMMISSION_TON
-        value: "0.2"
+        value: "0.5"
+      - key: LARGE_DEAL_COMMISSION_THRESHOLD_TON
+        value: "300"
+      - key: LARGE_DEAL_COMMISSION_PERCENT
+        value: "7"
       - key: GAS_RESERVE_TON
         value: "0.15"
       - key: STEP_TIMEOUT_MINUTES

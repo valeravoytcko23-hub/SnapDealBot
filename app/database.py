@@ -103,8 +103,18 @@ class Database:
                 "platinum": settings.VIP_PLATINUM_DISCOUNT_PERCENT,
             }.get(vip_tier, Decimal("0"))
             if vip_discount > 0:
-                amounts["fee_ton"] = (amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")).quantize(Decimal("0.0001"), rounding=ROUND_UP)
-                amounts["total_buyer_ton"] = (amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]).quantize(Decimal("0.0001"))
+                discounted_fee = (amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")).quantize(
+                    Decimal("0.0001"), rounding=ROUND_UP
+                )
+                # The 0.5 TON floor remains a hard minimum in the <=300 TON tier,
+                # including after an existing VIP discount is applied.
+                if amounts["price_ton"] <= settings.LARGE_DEAL_COMMISSION_THRESHOLD_TON:
+                    amounts["fee_ton"] = max(discounted_fee, settings.MIN_COMMISSION_TON)
+                else:
+                    amounts["fee_ton"] = discounted_fee
+                amounts["total_buyer_ton"] = (
+                    amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]
+                ).quantize(Decimal("0.0001"))
             for _ in range(10):
                 deal_code = self._generate_code()
                 exists = await conn.fetchval("SELECT 1 FROM deals WHERE deal_code = $1", deal_code)
@@ -370,22 +380,32 @@ class Database:
             return dict(row) if row else None
 
     async def record_chain_payout_step(self, deal_code: str, step: str, tx_hash: str) -> None:
-        columns = {
-            "nft": ("nft_payout_tx", "nft_sent"),
-            "seller": ("ton_payout_tx", "seller_paid"),
-            "fee": ("fee_payout_tx", "fee_paid"),
+        """Persist payout hashes in strict NFT -> seller -> fee order."""
+        transitions = {
+            "nft": ("nft_payout_tx", "nft_sent", "sending"),
+            "seller": ("ton_payout_tx", "seller_paid", "nft_sent"),
+            "fee": ("fee_payout_tx", "fee_paid", "seller_paid"),
         }
-        if step not in columns:
+        if step not in transitions:
             raise ValueError("Unknown chain payout step")
-        column, state = columns[step]
+        if not isinstance(tx_hash, str) or not tx_hash.strip():
+            raise ValueError("Payout transaction reference is required")
+        if step == "fee" and tx_hash != "skipped" and not tx_hash.strip():
+            raise ValueError("Fee payout must have a transaction reference or be explicitly skipped")
+
+        column, next_state, expected_state = transitions[step]
         assert self.pool is not None
         async with self.pool.acquire() as conn:
-            await conn.execute(
+            updated = await conn.fetchrow(
                 f"UPDATE deals SET {column} = $2, payout_state = $3, updated_at = NOW() "
                 "WHERE deal_code = $1 AND status = 'paid' AND payment_source = 'chain' "
-                "AND payout_state IN ('sending', 'nft_sent', 'seller_paid')",
-                deal_code.upper(), tx_hash, state,
+                "AND payout_state = $4 RETURNING deal_code",
+                deal_code.upper(), tx_hash.strip(), next_state, expected_state,
             )
+            if not updated:
+                raise RuntimeError(
+                    f"Cannot persist {step} payout step for {deal_code}: unexpected payout state"
+                )
 
     async def mark_chain_payout_manual_review(self, deal_code: str, error: str) -> None:
         assert self.pool is not None
@@ -422,6 +442,9 @@ class Database:
         ton_payout_tx: str,
         fee_payout_tx: str,
     ) -> dict | None:
+        """Finalize only when every ordered payout step is durably recorded."""
+        if not nft_payout_tx or not ton_payout_tx or not fee_payout_tx:
+            raise ValueError("All payout steps must have a transaction reference or explicit skipped marker")
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             async with conn.transaction():
@@ -431,14 +454,20 @@ class Database:
                     SET status = 'completed',
                         payout_state = 'completed',
                         payout_error = NULL,
-                        nft_payout_tx = $2,
-                        ton_payout_tx = $3,
-                        fee_payout_tx = $4,
                         updated_at = NOW()
-                    WHERE deal_code = $1 AND status = 'paid'
+                    WHERE deal_code = $1
+                      AND status = 'paid'
+                      AND payment_source = 'chain'
+                      AND payout_state = 'fee_paid'
+                      AND nft_payout_tx = $2
+                      AND ton_payout_tx = $3
+                      AND fee_payout_tx = $4
+                      AND NULLIF(nft_payout_tx, '') IS NOT NULL
+                      AND NULLIF(ton_payout_tx, '') IS NOT NULL
+                      AND (fee_payout_tx = 'skipped' OR NULLIF(fee_payout_tx, '') IS NOT NULL)
                     RETURNING *;
                     """,
-                    deal_code,
+                    deal_code.upper(),
                     nft_payout_tx,
                     ton_payout_tx,
                     fee_payout_tx,
