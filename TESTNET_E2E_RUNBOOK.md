@@ -91,3 +91,16 @@ For each NFT payout/refund scenario, inspect the recipient account transaction h
 4. Use **Проверить возврат NFT**. It must confirm the exact NFT item, escrow previous owner, seller recipient, finalized trace, and current seller ownership before marking refunded.
 5. Confirm each recovery writes receipt hashes and an admin audit event; replaying the action must not increment completed-deal counters twice.
 6. Interrupt a wallet withdrawal after broadcast. Confirm it enters `manual_review`; the admin action must independently verify exact amount, destination, escrow sender, comment, and finalized recipient trace. A missing/mismatched receipt must not unlock the user's balance. For high-value withdrawals, confirm two distinct admin approvals are still required and both approvals refer to the same verified receipt.
+
+
+## Public Testnet smoke without project addresses
+
+A separate address-free smoke test is available for the API-format stage:
+
+```bash
+python scripts/ton_testnet_public_smoke.py
+```
+
+It queries the official `https://testnet.tonapi.io` endpoint with a single HTTP GET for the public sample account published in the TON documentation. It validates that the live response contains low-level transaction objects and the fields SnapDeal's decoder relies on (`hash`, `lt`, `in_msg`, `out_msgs`, `success`, `aborted`, `raw`, and transaction type). It requires no project address, API key, database, wallet, or signer and never broadcasts a transaction. The `ton-testnet-readonly-smoke` GitHub Actions job runs this check on PR/push CI.
+
+**Scope limit:** this is a live public-network/API schema smoke test, not a deal-level test. It does not prove that the project's escrow, seller/buyer accounts, or NFT exist on Testnet, and it cannot verify actual NFT ownership, payment matching, payout receipts, or worker recovery without project-specific public addresses and a disposable project database.
