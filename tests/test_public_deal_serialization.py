@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 from app.main import api_get_deal, serialize_public_deal
 
 
-class PublicDealSerializationTests(unittest.TestCase):
+class PublicDealSerializationTests(unittest.IsolatedAsyncioTestCase):
     def test_public_preview_excludes_participant_and_financial_internals(self):
         deal = {
             "deal_code": "SD-ABC123",
