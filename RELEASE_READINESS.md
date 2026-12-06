@@ -2,7 +2,7 @@
 
 ## Current decision
 
-**Do not merge this branch into `main` or deploy it to the existing Render production service yet.** The branch contains a safer runtime split and a review-only TON evidence pipeline, but it is not a production-ready escrow release.
+**Do not treat this branch as production-ready or enable Mainnet custody/payouts.** The free-tier variant keeps Telegram polling and a read-only TON watcher in the single Render web process, while deliberately keeping the signing mnemonic out of that process. This avoids a paid Render Worker but sacrifices guaranteed uptime and automatic payouts.
 
 ## Verified in the repository
 
@@ -21,7 +21,7 @@
 
 ## Production blockers
 
-1. **Worker service is not provisioned.** The Render blueprint defines a Starter background worker. The existing Render production service is a Free web service with auto-deploy from `main`. Merging the runtime split without provisioning the worker would stop the web process from polling Telegram and scanning the chain. Provisioning the worker incurs a recurring charge and requires explicit approval.
+1. **Free-tier availability is best-effort only.** Render Free can sleep, and GitHub Actions scheduled keepalive runs are not guaranteed to execute on time. Telegram polling and TON monitoring can therefore be delayed. Do not rely on this arrangement for time-critical settlement or custody operations.
 2. **No production migration rehearsal.** The new inbox / checkpoint columns and tables are added idempotently through `schema.sql`, but have not been exercised against a disposable PostgreSQL instance or a copy of the production schema.
 3. **No live Testnet integration evidence.** Unit tests mock TONAPI responses. Before any financial transition is enabled, capture and validate real Testnet transaction, trace, NFT ownership, and pagination payloads, including provider errors and delayed indexing.
 4. **Settlement and payout reconciliation are incremental, not fully proven.** Finalized evidence can advance deal state and queue payouts, but the live Testnet lifecycle and interrupted-broadcast recovery still require end-to-end verification.
@@ -30,7 +30,7 @@
 
 ## Required gates before merging to the production-connected `main`
 
-- Approve and provision the paid Render worker, then verify web and worker health independently.
+- If automatic custody or payouts are required, provision an isolated, always-on signing worker on a paid host and verify API/worker health independently. The free-tier web process must remain read-only.
 - Run database migration tests against PostgreSQL and confirm startup is backward-compatible.
 - Validate the TONAPI response schemas and pagination behavior with real Testnet fixtures.
 - Complete an end-to-end Testnet deal lifecycle with two independent wallets and NFT ownership checks.
