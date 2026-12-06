@@ -138,7 +138,7 @@
     );
     rows("wallet-payouts", wp.payouts, x => {
       const canReconcile = ["nft_sending", "manual_review"].includes(x.payout_state);
-      const controls = canReconcile ? action("Внести TX для сверки", "confirm-wallet-payout", x.deal_code) : "";
+      const controls = canReconcile ? action("Проверить NFT receipt", "confirm-wallet-payout", x.deal_code) : "";
       return '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
         esc(x.payout_state) + '</b><small>' + esc(x.nft_address) +
         '</small><small>Продавец: ' + esc(x.seller_id || "—") +
@@ -255,11 +255,9 @@
         "/api/admin/withdrawals/" + encodeURIComponent(id) + "/paid",
         { tx_hash: tx.trim() }, "TX передан на сверку", "finance");
     } else if (actionName === "confirm-wallet-payout") {
-      const tx = window.prompt("Вставьте hash NFT-транзакции, подтверждённой в обозревателе:");
-      if (!tx || tx.trim().length < 8) return toast("Нужен hash транзакции");
       await runAction(button, actionName + id,
         "/api/admin/payouts/" + encodeURIComponent(id) + "/confirm-nft-sent",
-        { tx_hash: tx.trim() }, "Транзакция передана на сверку", "finance");
+        null, "NFT receipt подтверждён в сети", "finance");
     } else if (actionName === "dispute-messages") {
       try {
         const { messages = [] } = await api("/api/admin/disputes/" + encodeURIComponent(id) + "/messages");
