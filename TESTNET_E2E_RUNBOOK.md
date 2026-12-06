@@ -14,6 +14,19 @@ This runbook is for an isolated **TON Testnet** rehearsal only. It does not auth
 
 **Payout safety:** Testnet and Mainnet chain payouts both require `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. Keep both false during setup and ingestion checks. For the supervised Testnet payout rehearsal only, enable both flags on the isolated Testnet worker after verifying that it contains only a dedicated Testnet mnemonic, Testnet addresses, Testnet TONAPI key, and a disposable Testnet database. Never put Mainnet signing material in the Testnet environment.
 
+## Read-only preflight (must pass before rehearsal setup)
+
+Run this command in the API/read-only environment after the disposable Testnet database and public wallet addresses are configured:
+
+```bash
+python scripts/testnet_readonly_preflight.py \
+  --seller-wallet <SELLER_TESTNET_ADDRESS> \
+  --buyer-wallet <BUYER_TESTNET_ADDRESS> \
+  --nft-address <TESTNET_NFT_ITEM_ADDRESS>
+```
+
+The command performs TONAPI account/NFT GET requests and PostgreSQL SELECT queries only. It checks the official Testnet endpoint, reachable escrow/fee/seller/buyer accounts, that the NFT is currently owned by the seller, and that the required schema tables exist. It fails if the API environment contains `ESCROW_MNEMONIC`, if custody/payout automation is enabled, or if the legacy high-level event decoder is enabled. It never loads a signer, sends TON/NFT, or changes database rows. Do not run it in the signing-worker environment. A pass is only infrastructure preflight, not authorization to enable payouts.
+
 ## 2. Happy-path: two-wallet chain deal
 
 1. Seller connects the seller wallet and creates a deal for a Testnet NFT. Record the deal code, NFT item address, seller address, expected price, fee, gas reserve, and total buyer amount.
