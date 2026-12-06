@@ -960,12 +960,21 @@ async function loadMyDeals() {
   const container = document.getElementById("deals-list-container");
   try {
     const data = await api("/api/deals");
-    if (!data.deals.length) {
-      container.textContent = "У вас пока нет сделок.";
+    const filter = document.getElementById("deals-filter")?.value || "all";
+    const deals = data.deals.filter((deal) => {
+      if (filter === "completed") return deal.status === "completed";
+      if (filter === "cancelled") return ["cancelled", "refunded", "refund_review"].includes(deal.status);
+      if (filter === "active") return !["completed", "cancelled", "refunded", "refund_review"].includes(deal.status);
+      return true;
+    });
+    if (!deals.length) {
+      container.textContent = data.deals.length
+        ? "В этой категории пока нет сделок."
+        : "У вас пока нет сделок.";
       return;
     }
     container.replaceChildren();
-    data.deals.forEach((d) => {
+    deals.forEach((d) => {
       const row = document.createElement("button");
       row.type = "button";
       row.className = "nft-preview deal-list-row";
@@ -1042,6 +1051,7 @@ async function loadAdminPanel() {
   }
 }
 
+document.getElementById("deals-filter").addEventListener("change", loadMyDeals);
 document.getElementById("btn-wallet-refresh").addEventListener("click", loadWallet);
 document.getElementById("btn-wallet-deposit").addEventListener("click", async () => {
   const amount = document.getElementById("wallet-deposit-amount").value.trim();
