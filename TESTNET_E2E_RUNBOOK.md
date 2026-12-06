@@ -77,3 +77,4 @@ For each NFT payout/refund scenario, inspect the recipient account transaction h
 3. Cause an interrupted NFT refund and confirm it enters `refund_review`.
 4. Use **Проверить возврат NFT**. It must confirm the exact NFT item, escrow previous owner, seller recipient, finalized trace, and current seller ownership before marking refunded.
 5. Confirm each recovery writes receipt hashes and an admin audit event; replaying the action must not increment completed-deal counters twice.
+6. Interrupt a wallet withdrawal after broadcast. Confirm it enters `manual_review`; the admin action must independently verify exact amount, destination, escrow sender, comment, and finalized recipient trace. A missing/mismatched receipt must not unlock the user's balance. For high-value withdrawals, confirm two distinct admin approvals are still required and both approvals refer to the same verified receipt.
