@@ -39,13 +39,7 @@ services:
       - key: AI_MODEL
         value: gpt-4o-mini
       - key: COMMISSION_PERCENT
-        value: "5.0"
-      - key: MIN_COMMISSION_TON
-        value: "0.5"
-      - key: LARGE_DEAL_COMMISSION_THRESHOLD_TON
-        value: "300"
-      - key: LARGE_DEAL_COMMISSION_PERCENT
-        value: "7"
+        value: "3.0"
       - key: GAS_RESERVE_TON
         value: "0.15"
       - key: STEP_TIMEOUT_MINUTES
