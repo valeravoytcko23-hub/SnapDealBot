@@ -131,3 +131,18 @@ References:
 6. Obtain independent security and operational review before any custody or Mainnet decision.
 
 Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false`. This verification does not authorize a merge, deployment, signing, or transfer.
+
+
+### Follow-up audit: receipt/submission hash separation (2026-12-06)
+
+A further code review found that manual reconciliation could copy a recipient-side receipt hash into the sender-submission hash column when the original submission hash was missing. This conflated two different chain observations and could make later incident reconstruction ambiguous.
+
+Corrected on the PR branch:
+- chain payout manual reconciliation now writes only the three recipient receipt columns;
+- internal-wallet NFT manual reconciliation writes only the NFT receipt column;
+- manual withdrawal reconciliation writes only `payout_receipt_tx`, preserving any previously recorded `payout_tx`;
+- regression assertions now reject SQL updates that write a recipient receipt into a sender-submission column.
+
+The latest PR head is `65e49f59e5f2e97044a9e8a0743e72a14de5c7b3`. SnapDeal checks passed, including all 196 unit tests and Pyflakes. The latest pull-request CI has passed Python compilation, Pyflakes, frontend syntax, payout dry-run simulations, unit tests, and PostgreSQL schema/hash-repair steps.
+
+This remains a code-level verification only. The following are still required before merging the draft PR: project-specific read-only Testnet evidence, independent security review, and operational sign-off. No wallet, database, Render, deployment, or chain action was performed.
