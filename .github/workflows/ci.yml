@@ -69,3 +69,13 @@ jobs:
           checkpoint=$(psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -Atc "SELECT last_transaction_hash FROM ton_transaction_checkpoints WHERE network='testnet' AND last_lt=999")
           test "$actual" = "$expected"
           test "$checkpoint" = "$expected"
+
+  ton-testnet-readonly-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Read public TON Testnet sample (GET only)
+        run: python scripts/ton_testnet_public_smoke.py
