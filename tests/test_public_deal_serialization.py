@@ -70,7 +70,7 @@ class PublicDealSerializationTests(unittest.IsolatedAsyncioTestCase):
                      "created_at": datetime(2026, 12, 6, tzinfo=timezone.utc)}]
         with patch("app.main.db.get_deal", new=AsyncMock(return_value=deal)), patch(
             "app.main.db.get_deal_messages", new=AsyncMock(return_value=messages)
-        ):
+        ), patch("app.main.db.get_deal_review_context", new=AsyncMock(return_value=None)):
             response = await api_get_deal("SD-ABC123", {"id": 1001})
 
         self.assertEqual(response["deal"]["seller_wallet"], "participant-wallet")
