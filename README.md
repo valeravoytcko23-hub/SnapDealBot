@@ -29,6 +29,8 @@ uvicorn app.main:app --host 0.0.0.0 --port $PORT
 
 Этот процесс обслуживает HTTP, Telegram long polling и read-only TON watcher. В нём **не загружается `ESCROW_MNEMONIC` и не создаётся signing wallet**. В Render должны быть заданы `BOT_TOKEN`, `DATABASE_URL`, `TONAPI_KEY`, `TON_NETWORK=testnet`, публичный `ESCROW_ADDRESS`, `WEBAPP_URL` и остальные используемые приложением настройки. Удалите `ESCROW_MNEMONIC` из Environment существующего Render Web Service, если он там ранее был сохранён.
 
+Telegram polling и TON watcher защищены разными PostgreSQL session-level advisory locks: если во время деплоя старый и новый экземпляры Render временно работают одновременно, только один из них получает право опрашивать Telegram и обрабатывать TON-события/очереди. Экземпляр, не получивший блокировку, ждёт и повторяет попытку; API продолжает обслуживать HTTP-запросы. Блокировки не превращают Free в гарантированно непрерывный хостинг и требуют доступной PostgreSQL.
+
 GitHub Actions workflow `.github/workflows/keepalive.yml` раз в пять минут обращается к `/health`, чтобы по возможности не давать Render Free уснуть. **GitHub не гарантирует точное время запуска расписания**, а Render Free может засыпать; в периоды задержек бот и TON watcher будут временно недоступны. После пробуждения watcher продолжит проверять накопившуюся историю, но этот режим нельзя использовать как гарантию своевременного исполнения финансовых операций.
 
 В этом режиме `WALLET_CUSTODY_ENABLED=false` и `PAYOUT_AUTOMATION_ENABLED=false`. Сервис может принимать и проверять события, но не отправляет TON/NFT автоматически. Не включайте эти флаги и не переводите этот бесплатный процесс на Mainnet для реальных сделок.

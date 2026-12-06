@@ -30,23 +30,123 @@ logging.basicConfig(
 logger = logging.getLogger("snapdeal.main")
 
 
-async def telegram_polling_supervisor(stop_event: asyncio.Event) -> None:
-    """Restart Telegram polling after transient failures without dropping queued updates."""
+# A PostgreSQL session lock prevents overlapping Render instances during deploys
+# from polling Telegram with the same bot token at the same time.
+TELEGRAM_POLLING_ADVISORY_LOCK_ID = 0x534E4150444C4C52
+BLOCKCHAIN_WATCHER_ADVISORY_LOCK_ID = 0x534E415057415443
+
+
+async def try_acquire_blockchain_watcher_lock(pool):
+    """Return a connection holding the watcher lock, or None if another instance owns it."""
+    connection = await pool.acquire()
+    try:
+        acquired = await connection.fetchval(
+            "SELECT pg_try_advisory_lock($1)", BLOCKCHAIN_WATCHER_ADVISORY_LOCK_ID
+        )
+        if not acquired:
+            await pool.release(connection)
+            return None
+        return connection
+    except Exception:
+        await pool.release(connection)
+        raise
+
+
+async def release_blockchain_watcher_lock(pool, connection) -> None:
+    """Release the watcher session lock before returning its connection to the pool."""
+    try:
+        await connection.fetchval(
+            "SELECT pg_advisory_unlock($1)", BLOCKCHAIN_WATCHER_ADVISORY_LOCK_ID
+        )
+    finally:
+        await pool.release(connection)
+
+
+async def blockchain_watcher_supervisor(stop_event: asyncio.Event) -> None:
+    """Ensure only one free API instance consumes TON events and payout queues."""
     while not stop_event.is_set():
+        lock_connection = None
+        retry_delay = 5
         try:
-            await bot.delete_webhook(drop_pending_updates=False)
-            await dp.start_polling(
-                bot, handle_signals=False, close_bot_session=False
-            )
-            if not stop_event.is_set():
-                logger.warning("Telegram polling stopped; retrying shortly")
+            lock_connection = await try_acquire_blockchain_watcher_lock(db.pool)
+            if lock_connection is None:
+                logger.info("TON watcher is owned by another API instance; waiting")
+            else:
+                logger.info("TON watcher singleton lock acquired")
+                await watcher_loop(stop_event)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("TON watcher supervisor failed; retrying shortly")
+        finally:
+            if lock_connection is not None:
+                try:
+                    await release_blockchain_watcher_lock(db.pool, lock_connection)
+                except Exception:
+                    logger.exception("Unable to release TON watcher lock cleanly")
+        if not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
+            except asyncio.TimeoutError:
+                pass
+
+
+async def try_acquire_telegram_polling_lock(pool):
+    """Return a connection holding the poller lock, or None when another instance owns it."""
+    connection = await pool.acquire()
+    try:
+        acquired = await connection.fetchval(
+            "SELECT pg_try_advisory_lock($1)", TELEGRAM_POLLING_ADVISORY_LOCK_ID
+        )
+        if not acquired:
+            await pool.release(connection)
+            return None
+        return connection
+    except Exception:
+        await pool.release(connection)
+        raise
+
+
+async def release_telegram_polling_lock(pool, connection) -> None:
+    """Release the session lock before returning its connection to the pool."""
+    try:
+        await connection.fetchval(
+            "SELECT pg_advisory_unlock($1)", TELEGRAM_POLLING_ADVISORY_LOCK_ID
+        )
+    finally:
+        await pool.release(connection)
+
+
+async def telegram_polling_supervisor(stop_event: asyncio.Event) -> None:
+    """Run one Telegram poller across overlapping API instances and retry transient failures."""
+    while not stop_event.is_set():
+        lock_connection = None
+        retry_delay = 5
+        try:
+            lock_connection = await try_acquire_telegram_polling_lock(db.pool)
+            if lock_connection is None:
+                logger.info("Telegram polling is owned by another API instance; waiting")
+            else:
+                retry_delay = 10
+                await bot.delete_webhook(drop_pending_updates=False)
+                await dp.start_polling(
+                    bot, handle_signals=False, close_bot_session=False
+                )
+                if not stop_event.is_set():
+                    logger.warning("Telegram polling stopped; retrying shortly")
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Telegram polling failed; retrying shortly")
+        finally:
+            if lock_connection is not None:
+                try:
+                    await release_telegram_polling_lock(db.pool, lock_connection)
+                except Exception:
+                    logger.exception("Unable to release Telegram polling lock cleanly")
         if not stop_event.is_set():
             try:
-                await asyncio.wait_for(stop_event.wait(), timeout=10)
+                await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
             except asyncio.TimeoutError:
                 pass
 
@@ -73,7 +173,7 @@ async def lifespan(app: FastAPI):
         wallet_service.bind(db.pool)
         ton_service.init_client()
         if settings.API_BACKGROUND_TASKS_ENABLED:
-            watcher_task = asyncio.create_task(watcher_loop(stop_event))
+            watcher_task = asyncio.create_task(blockchain_watcher_supervisor(stop_event))
             if bot:
                 polling_task = asyncio.create_task(telegram_polling_supervisor(stop_event))
                 logger.info("Telegram polling supervisor started in the web service")
