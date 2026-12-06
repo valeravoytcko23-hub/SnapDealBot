@@ -373,8 +373,11 @@ class WalletService:
             pending = await conn.fetchrow(
                 """SELECT
                     (SELECT COUNT(*) FROM wallet_withdrawals WHERE status IN ('processing','manual_review')) AS withdrawals,
-                    (SELECT COUNT(*) FROM deals WHERE payout_state IN ('nft_sending','manual_review')) AS deal_payouts,
-                    (SELECT COUNT(*) FROM deals WHERE status='refund_requested') AS nft_refunds"""
+                    (SELECT COUNT(*) FROM deals
+                     WHERE status='paid'
+                       AND payout_state IN ('sending','nft_sent','seller_paid','fee_paid','nft_sending','manual_review')) AS deal_payouts,
+                    (SELECT COUNT(*) FROM deals
+                     WHERE status IN ('refund_requested','refund_processing','refund_review')) AS nft_refunds"""
             )
             mismatches = [{
                 "user_id": r["user_id"], "available_ton": str(r["available_ton"]),
