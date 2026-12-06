@@ -33,4 +33,4 @@ jobs:
       - name: Run Pyflakes
         run: pyflakes app tests
       - name: Check frontend JavaScript
-        run: node --check frontend/app.js
+        run: node --check frontend/app.js && node --check frontend/admin.js
