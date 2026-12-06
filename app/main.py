@@ -755,7 +755,7 @@ async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
             "completed_deals": await conn.fetchval("SELECT COUNT(*) FROM deals WHERE status='completed'"),
             "gross_volume_ton": str(await conn.fetchval("SELECT COALESCE(SUM(price_ton),0) FROM deals WHERE status='completed'")),
             "fees_ton": str(await conn.fetchval("SELECT COALESCE(SUM(fee_ton),0) FROM deals WHERE status='completed'")),
-            "wallet_liability_ton": str(Decimal(overview.get("user_available_ton", "0")) + Decimal(overview.get("user_locked_ton", "0"))),
+            "wallet_liability_ton": str(Decimal(overview.get("user_available_ton") or "0") + Decimal(overview.get("user_locked_ton") or "0")),
             "pending_deposits": overview.get("pending_deposit_reviews", 0),
             "pending_withdrawals": overview.get("pending_withdrawals", 0),
             "pending_payouts": overview.get("pending_wallet_payouts", 0)
