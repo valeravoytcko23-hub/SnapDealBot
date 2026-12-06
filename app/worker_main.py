@@ -3,6 +3,7 @@ import logging
 import signal
 
 from app.bot import bot, dp
+from app.config import settings
 from app.database import db
 from app.ton_service import ton_service
 from app.wallet_service import wallet_service
@@ -13,6 +14,16 @@ logger = logging.getLogger("snapdeal.worker_runtime")
 # A session-level PostgreSQL lock makes the dedicated worker a singleton across
 # Render instances. Keep the connection checked out for the entire worker life.
 WORKER_ADVISORY_LOCK_ID = 0x534E41504445414C
+
+
+def initialize_ton_runtime() -> None:
+    """Keep the worker read-only unless custody and payout opt-ins are both explicit."""
+    if settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED:
+        initialize_ton_runtime()
+        logger.warning("TON signing wallet initialized in dedicated worker")
+    else:
+        ton_service.init_client()
+        logger.info("TON worker running in read-only mode; signing wallet is not loaded")
 
 
 async def acquire_worker_lock(pool):
@@ -67,8 +78,8 @@ async def run_worker() -> None:
                 # Signal handlers are not available in every local/test runtime.
                 pass
 
-        if bot:
-            # Preserve queued Telegram updates across worker restarts.
+        if bot and settings.WORKER_TELEGRAM_POLLING_ENABLED:
+            # Enable only after Telegram polling has been removed from the API service.
             await bot.delete_webhook(drop_pending_updates=False)
             polling_task = asyncio.create_task(
                 dp.start_polling(
@@ -79,7 +90,7 @@ async def run_worker() -> None:
             )
             logger.info("Telegram polling started in dedicated worker")
         else:
-            logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
+            logger.info("Worker Telegram polling is disabled; API remains the poller")
 
         wait_for = {stop_task}
         if polling_task:
