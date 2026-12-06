@@ -158,6 +158,30 @@ class ChainPayoutSafetyTests(unittest.TestCase):
         asyncio.run(run())
 
 
+    def test_wallet_payout_records_receipt_without_overwriting_submission_hash(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+            await db.mark_wallet_nft_sent("SD-WALLET1", "recipient-receipt")
+            query, args = conn.queries[0]
+            self.assertIn("nft_payout_receipt_tx=$2", query)
+            self.assertNotIn("SET nft_payout_tx=$2", query)
+            self.assertEqual(args, ("SD-WALLET1", "recipient-receipt"))
+        asyncio.run(run())
+
+    def test_admin_wallet_reconciliation_preserves_existing_submission_hash(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+            await db.admin_confirm_wallet_nft_sent("SD-WALLET1", "recipient-receipt", 77)
+            query, args = conn.queries[0]
+            self.assertIn("nft_payout_tx=COALESCE(NULLIF(nft_payout_tx, ''), $2)", query)
+            self.assertIn("nft_payout_receipt_tx=$2", query)
+            self.assertEqual(args, ("SD-WALLET1", "recipient-receipt", 77))
+        asyncio.run(run())
+
     def test_stale_internal_wallet_payout_is_quarantined_not_retried(self):
         async def run():
             conn = FakeConnection()
