@@ -750,6 +750,32 @@ class Database:
                 deal_code.upper(), error[:1000]
             )
 
+    async def mark_stale_wallet_payouts_for_review(self, stale_minutes: int = 5) -> int:
+        """Quarantine interrupted internal-wallet NFT broadcasts instead of retrying them."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE deals
+                SET payout_state='manual_review',
+                    payout_error=COALESCE(
+                        payout_error,
+                        CASE
+                            WHEN NULLIF(nft_payout_tx, '') IS NULL
+                            THEN 'Worker stopped during internal-wallet NFT payout; reconcile chain ownership before any retry'
+                            ELSE 'Worker stopped after internal-wallet NFT submission; reconcile transaction: ' || nft_payout_tx
+                        END
+                    ),
+                    updated_at=NOW()
+                WHERE status='paid' AND payment_source='wallet'
+                  AND payout_state='nft_sending'
+                  AND updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                """,
+                max(1, min(int(stale_minutes), 60)),
+            )
+            return int(result.rsplit(" ", 1)[-1])
+
+
     async def settle_wallet_deal(self, deal_code: str) -> dict | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -920,6 +946,31 @@ class Database:
                 """,
                 deal_code.upper(), error[:1000],
             )
+
+    async def mark_stale_nft_refunds_for_review(self, stale_minutes: int = 5) -> int:
+        """Quarantine refunds interrupted during a possible NFT broadcast; never requeue them."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE deals
+                SET status='refund_review',
+                    payout_error=COALESCE(
+                        payout_error,
+                        CASE
+                            WHEN NULLIF(refund_tx, '') IS NULL
+                            THEN 'Worker stopped during NFT refund; reconcile escrow and seller ownership before any retry'
+                            ELSE 'Worker stopped after NFT refund submission; reconcile transaction: ' || refund_tx
+                        END
+                    ),
+                    updated_at=NOW()
+                WHERE status='refund_processing'
+                  AND updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                """,
+                max(1, min(int(stale_minutes), 60)),
+            )
+            return int(result.rsplit(" ", 1)[-1])
+
 
     async def list_refunds_for_review(self, limit: int = 100) -> list[dict]:
         assert self.pool is not None
