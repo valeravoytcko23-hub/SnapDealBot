@@ -129,7 +129,8 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
         fixture = {
             "hash": "fixtureBase64Hash==",
             "lt": "9001",
-            "transaction_type": "TransOrd",
+            "type": "TransOrd",
+            "raw": "fixture-boc",
             "success": True,
             "aborted": False,
             "compute_phase": {"success": True},
@@ -167,7 +168,8 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
         fixture = {
             "hash": "nftFixtureHash",
             "lt": 9002,
-            "transaction_type": "TransOrd",
+            "type": "TransOrd",
+            "raw": "fixture-boc",
             "success": True,
             "aborted": False,
             "compute_phase": {"success": True},
