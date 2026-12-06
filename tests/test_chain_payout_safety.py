@@ -58,7 +58,65 @@ class ChainPayoutSafetyTests(unittest.TestCase):
             self.assertIn("nft_payout_tx = $2", query)
             self.assertIn("ton_payout_tx = $3", query)
             self.assertIn("fee_payout_tx = $4", query)
+            self.assertIn("nft_payout_receipt_tx", query)
+            self.assertIn("ton_payout_receipt_tx", query)
+            self.assertIn("fee_payout_receipt_tx", query)
             self.assertEqual(args, ("SD-ABC123", "nft-tx", "seller-tx", "skipped"))
+        asyncio.run(run())
+
+    def test_chain_payout_receipts_are_persisted_separately_from_send_hashes(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+            with self.assertRaisesRegex(RuntimeError, "Cannot persist nft recipient receipt"):
+                await db.record_chain_payout_receipt("SD-ABC123", "nft", "recipient-hash")
+            query, args = conn.queries[0]
+            self.assertIn("nft_payout_receipt_tx=$2", query)
+            self.assertIn("payout_state IN ('nft_sent','seller_paid','fee_paid','manual_review')", query)
+            self.assertEqual(args, ("SD-ABC123", "recipient-hash"))
+        asyncio.run(run())
+
+    def test_admin_chain_reconciliation_only_updates_paid_chain_deals(self):
+        async def run():
+            conn = FakeConnection(fetchrow_result=None)
+            db = Database()
+            db.pool = FakePool(conn)
+            result = await db.admin_complete_chain_payout_reconciliation(
+                "SD-ABC123", "nft-receipt", "seller-receipt", "fee-receipt", 77
+            )
+            self.assertIsNone(result)
+            query, args = conn.queries[0]
+            self.assertIn("SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE", query)
+            self.assertEqual(args, ("SD-ABC123",))
+        asyncio.run(run())
+
+    def test_admin_chain_reconciliation_rejects_missing_fee_receipt(self):
+        async def run():
+            conn = FakeConnection(fetchrow_result={
+                "status": "paid", "payment_source": "chain", "payout_state": "manual_review",
+                "fee_ton": "0.5",
+            })
+            db = Database()
+            db.pool = FakePool(conn)
+            with self.assertRaisesRegex(ValueError, "Fee receipt is required"):
+                await db.admin_complete_chain_payout_reconciliation(
+                    "SD-ABC123", "nft-receipt", "seller-receipt", "skipped", 77
+                )
+            self.assertEqual(len(conn.queries), 1)
+        asyncio.run(run())
+
+    def test_admin_refund_reconciliation_is_limited_to_quarantined_refunds(self):
+        async def run():
+            conn = FakeConnection(fetchrow_result=None)
+            db = Database()
+            db.pool = FakePool(conn)
+            result = await db.admin_reconcile_nft_refund("SD-ABC123", "refund-receipt", 77)
+            self.assertIsNone(result)
+            query, args = conn.queries[0]
+            self.assertIn("status='refund_review'", query)
+            self.assertIn("refund_receipt_tx=$2", query)
+            self.assertEqual(args, ("SD-ABC123", "refund-receipt", 77))
         asyncio.run(run())
 
     def test_chain_payout_completion_rejects_missing_step_reference(self):
