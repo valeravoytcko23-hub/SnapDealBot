@@ -86,7 +86,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_positive_financial_amounts(cls, value: Decimal) -> Decimal:
         if value <= 0:
-            raise ValueError("Minimum wallet amounts and minimum commission must be positive")
+            raise ValueError("Minimum wallet amounts must be positive")
         return value
 
     @field_validator("GAS_RESERVE_TON")
