@@ -74,3 +74,26 @@ For each recognized TEP-62 ownership notification, the worker separately reads t
 ## Escrow signing-key isolation
 
 Set `ESCROW_ADDRESS` to the public address derived from the worker mnemonic on both services. Set `ESCROW_MNEMONIC` only on `snapdeal-worker`; remove it from the web service. Worker startup derives the wallet address and fails if it does not match the configured public address. Never copy the mnemonic into the web service, logs, repository, or support tickets.
+
+
+## Staged Testnet worker cutover (no signer)
+
+The current live API still owns both Telegram polling and the read-only blockchain watcher. Do **not** start a second worker with either consumer enabled until the API has been cut over; doing so can create duplicate polling and competing watcher loops.
+
+The code now has explicit switches for a controlled handoff:
+
+- `API_BACKGROUND_TASKS_ENABLED=true` (default): existing API behavior remains unchanged.
+- `WORKER_BLOCKCHAIN_WATCHER_ENABLED=false` (default): a newly provisioned worker does not compete with the API watcher until explicitly enabled.
+- `WORKER_TELEGRAM_POLLING_ENABLED=false` (default): the worker does not compete with API Telegram polling until explicitly enabled.
+- The worker loads signing material only when **both** `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. With either flag false it initializes a read-only TON client and never derives a wallet from `ESCROW_MNEMONIC`.
+
+Safe read-only handoff sequence once a dedicated Render Background Worker is available:
+
+1. Create a separate Testnet worker using the same disposable Testnet database and Testnet TONAPI configuration. Do not copy any mnemonic; leave both custody/payout flags false.
+2. Keep worker watcher and worker Telegram polling disabled while it is first deployed and its logs/DB connection are checked.
+3. Disable API background consumers (`API_BACKGROUND_TASKS_ENABLED=false`) and deploy the API. Confirm API health and verify no Telegram polling or blockchain watcher starts in API logs.
+4. Enable `WORKER_BLOCKCHAIN_WATCHER_ENABLED=true` on the worker and deploy it. Confirm one watcher is active and the TON transaction inbox/checkpoint advances.
+5. Enable `WORKER_TELEGRAM_POLLING_ENABLED=true` only after confirming API polling is stopped. Confirm exactly one Telegram poller is active.
+6. Keep `WALLET_CUSTODY_ENABLED=false` and `PAYOUT_AUTOMATION_ENABLED=false` throughout this read-only phase.
+
+**Platform/cost gate:** Render Background Workers require a paid compute plan in the current service setup. This repository change does not create or upgrade a Render service and does not incur a charge. Provisioning the worker is intentionally left as a separate, explicit billing decision. A Testnet payout rehearsal additionally needs separately controlled Testnet wallets, an NFT, a disposable database, and a supervised signing-key configuration; the read-only worker is not authorized to broadcast transactions.
