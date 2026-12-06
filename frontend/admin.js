@@ -91,7 +91,7 @@
   async function loadFinance() {
     const [dr, w, cp, wp, rf, reconciliation] = await Promise.all([
       api("/api/admin/deposit-reviews"), api("/api/admin/withdrawals"),
-      api("/api/admin/chain-payouts"), api("/api/admin/wallet-payouts"),
+      api("/api/admin/chain-payouts"), api("/api/admin/payouts"),
       api("/api/admin/refunds"), api("/api/admin/finance/reconciliation")
     ]);
     const review = reconciliation.reconciliation || {};
