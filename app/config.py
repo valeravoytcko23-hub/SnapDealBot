@@ -129,6 +129,25 @@ class Settings(BaseSettings):
             raise ValueError("PAYOUT_AUTOMATION_ENABLED requires WALLET_CUSTODY_ENABLED")
         if self.PAYOUT_AUTOMATION_ENABLED and not self.FEE_WALLET.strip():
             raise ValueError("PAYOUT_AUTOMATION_ENABLED requires FEE_WALLET")
+        if self.PAYOUT_AUTOMATION_ENABLED:
+            if network != "testnet":
+                raise ValueError("PAYOUT_AUTOMATION_ENABLED is restricted to TON Testnet in this release")
+            if not self.TESTNET_PAYOUT_REHEARSAL_ENABLED:
+                raise ValueError("PAYOUT_AUTOMATION_ENABLED requires TESTNET_PAYOUT_REHEARSAL_ENABLED")
+            if self.API_BACKGROUND_TASKS_ENABLED:
+                raise ValueError("Payout worker requires API_BACKGROUND_TASKS_ENABLED=false")
+            if not self.WORKER_BLOCKCHAIN_WATCHER_ENABLED or not self.WORKER_TELEGRAM_POLLING_ENABLED:
+                raise ValueError("Payout worker requires both dedicated worker consumers to be enabled")
+            required = {
+                "DATABASE_URL": self.DATABASE_URL,
+                "TONAPI_KEY": self.TONAPI_KEY,
+                "ESCROW_ADDRESS": self.ESCROW_ADDRESS,
+                "ESCROW_MNEMONIC": self.ESCROW_MNEMONIC,
+                "FEE_WALLET": self.FEE_WALLET,
+            }
+            missing = [name for name, value in required.items() if not str(value or "").strip()]
+            if missing:
+                raise ValueError("Testnet payout automation is missing required settings: " + ", ".join(missing))
         if self.WALLET_CUSTODY_ENABLED and not self.ESCROW_ADDRESS.strip():
             raise ValueError("WALLET_CUSTODY_ENABLED requires ESCROW_ADDRESS")
         return self
