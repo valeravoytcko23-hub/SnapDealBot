@@ -226,6 +226,17 @@ def serialize_deal(deal: dict) -> dict:
     out["bot_username"] = settings.BOT_USERNAME
     return out
 
+def serialize_public_deal(deal: dict) -> dict:
+    """Return only fields required to preview/join a deal to non-participants."""
+    public_fields = {
+        "deal_code", "creator_role", "nft_address", "collection_address",
+        "nft_name", "nft_collection_name", "nft_image", "nft_verified",
+        "price_ton", "fee_ton", "gas_reserve_ton", "total_buyer_ton",
+        "terms_note", "ai_risk_score", "ai_risk_level", "ai_summary",
+        "status", "step_expires_at", "created_at", "updated_at", "payout_state",
+    }
+    return serialize_deal({key: value for key, value in deal.items() if key in public_fields})
+
 
 @app.get("/health")
 async def health():
@@ -415,8 +426,9 @@ async def api_get_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_us
         raise HTTPException(status_code=404, detail="Сделка не найдена")
     is_participant = int(tg_user["id"]) in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id"))
     messages = await db.get_deal_messages(deal_code) if is_participant else []
+    visible_deal = serialize_deal(deal) if is_participant else serialize_public_deal(deal)
     return {
-        "deal": serialize_deal(deal),
+        "deal": visible_deal,
         "messages": [
             {
                 "id": m["id"],
