@@ -13,7 +13,7 @@ The API service and background consumers are intentionally separate:
 2. Provision the `snapdeal-worker` Render Background Worker only after approving its paid Starter plan and copying the existing required environment variables into it.
 3. Deploy the worker first and verify one Telegram poller and one watcher are active.
 4. Only then deploy the API-only web service. Do not run both the old combined application and the new worker concurrently for polling.
-5. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` until the separate Mainnet release checklist is completed.
+5. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` throughout the read-only cutover. Only for a separately approved, supervised Testnet payout rehearsal may both payout flags be enabled on the isolated signing worker after the API cutover, disposable Testnet database, dedicated Testnet mnemonic, and all rehearsal gates are verified. Mainnet signing remains forbidden in this release.
 
 This change does not switch any live service to Mainnet and does not enable payouts.
 
