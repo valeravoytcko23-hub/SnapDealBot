@@ -42,6 +42,9 @@ Run each scenario with a fresh deal or fresh Testnet wallet state. Record expect
 | Worker stops after a broadcast hash was persisted | Stale in-flight payout moves to `manual_review`; reconcile the exact hash on-chain before any operator action |
 | A payout step fails after an earlier step succeeded | Deal remains in manual review with prior step hashes retained; never blindly repeat a transfer |
 
+| Worker stops during an internal-wallet NFT payout | Stale `nft_sending` operation moves to `manual_review`; no second NFT transfer is broadcast |
+| Worker stops during an NFT refund | Stale `refund_processing` operation moves to `refund_review`; no second refund is broadcast |
+
 For a restart test, deliberately stop the Testnet worker only after observing a payout submission hash in the database. Restart it and verify that the operation is quarantined for reconciliation rather than automatically broadcasting the same step again. Do not simulate this against Mainnet.
 
 ## 4. Evidence to retain
