@@ -408,10 +408,11 @@ async def process_nft_refund_jobs() -> None:
                 claimed["nft_address"], claimed["seller_wallet"]
             )
             await db.record_nft_refund_submission(deal_code, tx_hash)
-            await asyncio.sleep(4)
-            nft_info = await ton_service.get_nft_info(claimed["nft_address"])
-            if not addresses_equal(nft_info.get("owner_address"), claimed["seller_wallet"]):
-                raise RuntimeError("Refund was submitted but seller ownership is not yet confirmed")
+            await ton_service.verify_nft_transfer_received(
+                claimed["nft_address"],
+                claimed["seller_wallet"],
+                expected_previous_owner=ton_service.escrow_address,
+            )
             updated = await db.mark_nft_returned(deal_code, tx_hash)
             if not updated:
                 raise RuntimeError("Refund transaction was sent but DB finalization failed")
@@ -444,10 +445,11 @@ async def process_wallet_payout_jobs() -> None:
                     raise RuntimeError("NFT is no longer owned by escrow wallet")
                 nft_tx = await ton_service.transfer_nft(deal["nft_address"], deal["buyer_wallet"])
                 await db.record_wallet_nft_submission(deal_code, nft_tx)
-                await asyncio.sleep(4)
-                nft_info = await ton_service.get_nft_info(deal["nft_address"])
-                if not addresses_equal(nft_info.get("owner_address"), deal["buyer_wallet"]):
-                    raise RuntimeError("NFT transfer submitted but recipient ownership is not yet confirmed")
+                await ton_service.verify_nft_transfer_received(
+                    deal["nft_address"],
+                    deal["buyer_wallet"],
+                    expected_previous_owner=ton_service.escrow_address,
+                )
                 await db.mark_wallet_nft_sent(deal_code, nft_tx)
             except Exception as exc:
                 logger.exception("Internal wallet NFT payout needs manual review for %s", deal_code)
