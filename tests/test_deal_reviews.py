@@ -49,7 +49,7 @@ class DealReviewTests(unittest.IsolatedAsyncioTestCase):
 
     def test_reputation_query_returns_limited_public_feedback_only(self):
         source = (ROOT / "app/database.py").read_text(encoding="utf-8")
-        method = source.split("async def get_user_reputation", 1)[1].split("async def get_deal", 1)[0]
+        method = source.split("async def get_user_reputation", 1)[1].split("async def get_deal_review_context", 1)[0]
         self.assertIn("LIMIT 10", method)
         self.assertIn("reviewer_name", method)
         self.assertIn("r.comment", method)
