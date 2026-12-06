@@ -15,11 +15,6 @@ def validate_worker_runtime(config=settings) -> None:
     """Fail closed unless a signing rehearsal is explicitly isolated on Testnet."""
     custody = bool(config.WALLET_CUSTODY_ENABLED)
     payouts = bool(config.PAYOUT_AUTOMATION_ENABLED)
-    if custody != payouts:
-        raise RuntimeError(
-            "WALLET_CUSTODY_ENABLED and PAYOUT_AUTOMATION_ENABLED must be enabled together"
-        )
-
     worker_consumers = (
         bool(config.WORKER_BLOCKCHAIN_WATCHER_ENABLED)
         or bool(config.WORKER_TELEGRAM_POLLING_ENABLED)
@@ -29,7 +24,8 @@ def validate_worker_runtime(config=settings) -> None:
             "Disable API_BACKGROUND_TASKS_ENABLED before starting dedicated worker consumers"
         )
 
-    if not payouts:
+    if not (custody and payouts):
+        # A partial opt-in is deliberately treated as read-only, never as signing permission.
         return
 
     if str(config.TON_NETWORK).strip().lower() != "testnet":
