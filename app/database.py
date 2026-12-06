@@ -4,7 +4,7 @@ import re
 import random
 import string
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_UP, ROUND_HALF_UP
+from decimal import Decimal, ROUND_HALF_UP
 import asyncpg
 from tonutils.utils import Address
 from app.config import settings
