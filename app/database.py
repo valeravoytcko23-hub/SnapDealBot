@@ -4,7 +4,7 @@ import re
 import random
 import string
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, ROUND_UP, ROUND_HALF_UP
 import asyncpg
 from tonutils.utils import Address
 from app.config import settings
@@ -160,10 +160,10 @@ class Database:
             if vip_discount > 0:
                 amounts["fee_ton"] = (
                     amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")
-                ).quantize(Decimal("0.0001"), rounding=ROUND_UP)
+                ).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
                 amounts["total_buyer_ton"] = (
                     amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]
-                ).quantize(Decimal("0.0001"))
+                ).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
             for _ in range(10):
                 deal_code = self._generate_code()
                 exists = await conn.fetchval("SELECT 1 FROM deals WHERE deal_code = $1", deal_code)
