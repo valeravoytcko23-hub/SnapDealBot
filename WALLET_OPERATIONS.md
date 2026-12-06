@@ -51,3 +51,9 @@ Credentialed CORS is restricted to the origin derived from `WEBAPP_URL`. If a se
 ## NFT payout receipt verification
 
 NFT delivery is not considered settled from the escrow-side broadcast hash or a current-owner lookup alone. The recipient account must expose a TEP-62 `ownership_assigned` notification for the exact NFT item, with `previous_owner` equal to the configured escrow wallet and recipient equal to the intended buyer/seller. The notification trace must pass the finalized-trace validator, and a fresh NFT lookup must confirm the current owner. Chain payouts, internal-wallet NFT payouts, and NFT refunds use this verification before progressing. Admin recovery of an internal-wallet NFT payout no longer accepts a pasted transaction hash; the API independently discovers and verifies the recipient receipt. If the provider cannot return complete evidence, the operation remains in manual review.
+
+## Finance-admin reconciliation endpoints
+
+- `POST /api/admin/chain-payouts/{deal_code}/reconcile` independently verifies the NFT recipient receipt, exact seller TON amount/comment/sender, and the fee receipt (or the zero-fee marker). It settles the deal only after the complete receipt set is verified; it never broadcasts a missing payment.
+- `POST /api/admin/refunds/{deal_code}/reconcile` independently verifies the seller's NFT receipt before moving a quarantined refund to `refunded`.
+- Both endpoints require finance-admin permission, persist receipt hashes separately, and write an audit event. They accept no caller-supplied transaction hashes.
