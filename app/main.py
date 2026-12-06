@@ -1006,13 +1006,12 @@ async def api_admin_reconcile_chain_payout(deal_code: str, tg_user: dict = Depen
         )
         if not completed:
             raise HTTPException(status_code=409, detail="Состояние сделки изменилось; повторите сверку")
-        await write_admin_audit(
-            admin_id, "chain_payout_reconcile", "deal", deal_code,
-            f"NFT receipt={nft_receipt}; seller receipt={seller_receipt}; fee receipt={fee_receipt}",
-        )
-        await notify_deal_users(
-            completed, f"✅ Выплата по сделке {deal_code} подтверждена по on-chain receipts."
-        )
+        try:
+            await notify_deal_users(
+                completed, f"✅ Выплата по сделке {deal_code} подтверждена по on-chain receipts."
+            )
+        except Exception:
+            logger.exception("Chain payout reconciled but participant notification failed for %s", deal_code)
         return {"status": "reconciled", "receipts": {
             "nft": nft_receipt, "seller": seller_receipt, "fee": fee_receipt
         }}
@@ -1049,11 +1048,10 @@ async def api_admin_reconcile_nft_refund(deal_code: str, tg_user: dict = Depends
         updated = await db.admin_reconcile_nft_refund(deal_code, receipt_hash, admin_id)
         if not updated:
             raise HTTPException(status_code=409, detail="Состояние возврата изменилось; повторите сверку")
-        await write_admin_audit(
-            admin_id, "nft_refund_reconcile", "deal", deal_code,
-            "verified recipient receipt: " + receipt_hash,
-        )
-        await notify_deal_users(updated, f"↩️ Возврат NFT по сделке {deal_code} подтверждён в TON.")
+        try:
+            await notify_deal_users(updated, f"↩️ Возврат NFT по сделке {deal_code} подтверждён в TON.")
+        except Exception:
+            logger.exception("NFT refund reconciled but participant notification failed for %s", deal_code)
         return {"status": "reconciled", "receipt_tx": receipt_hash}
     except HTTPException:
         raise
