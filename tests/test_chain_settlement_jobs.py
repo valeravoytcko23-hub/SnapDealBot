@@ -112,6 +112,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_wallet_payouts_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_wallet_payout_jobs", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_wallet_nft_payout", new=AsyncMock(return_value=deal)), \
              patch.object(worker.db, "record_wallet_nft_submission", new=AsyncMock(side_effect=record_submission)) as record, \
@@ -223,6 +224,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
              patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)) as claim, \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
@@ -247,7 +249,8 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(custody=custody, payout=payout), \
                  patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", custody), \
                  patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", payout), \
-                 patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
+                 patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()), \
+             patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
                  patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
                 await worker.process_nft_refund_jobs()
             jobs.assert_not_awaited()
@@ -258,6 +261,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
              patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)), \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=False)), \
@@ -384,6 +388,31 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             await worker.process_chain_payout_jobs()
 
         self.assertEqual(claim.await_count, 2)
+        send.assert_not_awaited()
+
+
+    async def test_stale_refunds_are_quarantined_even_when_automation_is_disabled(self):
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", False), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", False), \
+             patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()) as stale, \
+             patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
+             patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
+            await worker.process_nft_refund_jobs()
+
+        stale.assert_awaited_once_with(stale_minutes=5)
+        jobs.assert_not_awaited()
+        send.assert_not_awaited()
+
+    async def test_stale_internal_wallet_payouts_are_quarantined_even_when_automation_is_disabled(self):
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", False), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", False), \
+             patch.object(worker.db, "mark_stale_wallet_payouts_for_review", new=AsyncMock()) as stale, \
+             patch.object(worker.db, "list_wallet_payout_jobs", new=AsyncMock()) as jobs, \
+             patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
+            await worker.process_wallet_payout_jobs()
+
+        stale.assert_awaited_once_with(stale_minutes=5)
+        jobs.assert_not_awaited()
         send.assert_not_awaited()
 
 
