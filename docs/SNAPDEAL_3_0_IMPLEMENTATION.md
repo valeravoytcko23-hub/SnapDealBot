@@ -11,7 +11,9 @@ This document tracks the first hardening tranche. It is intentionally conservati
 - Admin audit writes and reads use the actual `admin_audit_log.details JSONB` schema. The old code attempted to write/read a non-existent `reason` column, which could turn an already-completed admin action into an HTTP 500 and break the audit view.
 - Deal chat polling now defines the refreshed deal and participant status before rendering dispute messages. Previously the poller referenced undefined variables and silently swallowed the resulting error.
 - Deal calculator no longer shows a stale hardcoded 0.2 TON fee; it displays the commission configured by the API, including VIP discount.
-- Regression tests cover readiness, public deal privacy, AI policy/configuration, and audit schema compatibility.
+- Completed deals now support one counterparty review per participant (1–5 stars and optional comment); only authenticated deal participants can review after settlement. Reputation aggregates are shown in the deal room and the user's profile. Database constraints enforce rating bounds, no self-reviews, and one review per reviewer/deal.
+- The My Deals screen now filters active, completed, and cancelled/refunded deals.
+- Regression tests cover readiness, public deal privacy, AI policy/configuration, audit schema compatibility, and review eligibility/schema constraints.
 - CI checks both frontend scripts and applies `schema.sql` twice to a fresh PostgreSQL 16 instance to test initial schema creation and idempotent bootstrap.
 
 ## Validation
