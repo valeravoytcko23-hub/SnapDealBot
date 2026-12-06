@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: snapdeal-escrow
+    name: SnapDealBot
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
@@ -18,13 +18,17 @@ services:
         sync: false
       - key: TONAPI_KEY
         sync: false
+      # Keep Testnet until the separate Mainnet release checklist is approved.
       - key: TON_NETWORK
-        value: mainnet
-      - key: ESCROW_MNEMONIC
+        value: testnet
+      # Public escrow address only. Signing mnemonic is deliberately absent.
+      - key: ESCROW_ADDRESS
         sync: false
       - key: FEE_WALLET
         sync: false
       - key: ADMIN_TG_IDS
+        sync: false
+      - key: ADMIN_ROLE_MAP
         sync: false
       - key: WALLET_CUSTODY_ENABLED
         value: "false"
@@ -37,9 +41,7 @@ services:
       - key: AI_MODEL
         value: gpt-4o-mini
       - key: COMMISSION_PERCENT
-        value: "5.0"
-      - key: MIN_COMMISSION_TON
-        value: "0.2"
+        value: "3.0"
       - key: GAS_RESERVE_TON
         value: "0.15"
       - key: STEP_TIMEOUT_MINUTES

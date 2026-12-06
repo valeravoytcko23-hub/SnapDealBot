@@ -37,7 +37,10 @@ def verify_telegram_init_data(init_data: str) -> dict:
         raise HTTPException(status_code=401, detail="Invalid auth_date in initData")
 
     now = int(time.time())
-    if auth_date > now + 30 or now - auth_date > 86400:
+    max_age = settings.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS
+    if max_age <= 0:
+        raise HTTPException(status_code=503, detail="Telegram initData max age is not configured")
+    if auth_date > now + 30 or now - auth_date > max_age:
         raise HTTPException(status_code=401, detail="Telegram initData has expired")
 
     user_raw = parsed.get("user")

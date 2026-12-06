@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import secrets
 from html import escape as html_escape
 import pathlib
 from urllib.parse import urlsplit
@@ -19,7 +20,8 @@ from app.ai_service import ai_service
 from app.bot import bot, dp, notify_deal_users
 from app.worker import watcher_loop
 from app.wallet_service import wallet_service
-from app.ton_service import normalize_ton_address
+from app.ton_service import normalize_ton_address, addresses_equal
+from app.wallet_proof import verify_ton_connect_proof
 
 logging.basicConfig(
     level=logging.INFO,
@@ -27,31 +29,73 @@ logging.basicConfig(
 )
 logger = logging.getLogger("snapdeal.main")
 
+
+async def telegram_polling_supervisor(stop_event: asyncio.Event) -> None:
+    """Restart Telegram polling after transient failures without dropping queued updates."""
+    while not stop_event.is_set():
+        try:
+            await bot.delete_webhook(drop_pending_updates=False)
+            await dp.start_polling(
+                bot, handle_signals=False, close_bot_session=False
+            )
+            if not stop_event.is_set():
+                logger.warning("Telegram polling stopped; retrying shortly")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Telegram polling failed; retrying shortly")
+        if not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=10)
+            except asyncio.TimeoutError:
+                pass
+
+
 FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Free-tier deployment is intentionally Testnet-only and read-only.
+    # Refuse startup if a stale Render environment still points at Mainnet or
+    # enables custody/payout flags; this process never loads signing material.
+    if settings.TON_NETWORK.strip().lower() != "testnet":
+        raise RuntimeError("Free-tier runtime is Testnet-only; set TON_NETWORK=testnet")
+    if settings.WALLET_CUSTODY_ENABLED or settings.PAYOUT_AUTOMATION_ENABLED:
+        raise RuntimeError("Free-tier runtime cannot enable wallet custody or payout automation")
+
+    # Run exactly one API instance with Telegram polling and a read-only TON watcher.
     await db.connect()
-    wallet_service.bind(db.pool)
-    ton_service.init_wallet()
-
     stop_event = asyncio.Event()
-    watcher_task = asyncio.create_task(watcher_loop(stop_event))
-
+    watcher_task = None
     polling_task = None
-    if bot:
-        await bot.delete_webhook(drop_pending_updates=True)
-        polling_task = asyncio.create_task(dp.start_polling(bot))
+    try:
+        wallet_service.bind(db.pool)
+        ton_service.init_client()
+        watcher_task = asyncio.create_task(watcher_loop(stop_event))
+        if bot:
+            polling_task = asyncio.create_task(telegram_polling_supervisor(stop_event))
+            logger.info("Telegram polling supervisor started in the web service")
+        else:
+            logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
 
-    logger.info("SnapDeal service started")
-    yield
-
-    stop_event.set()
-    watcher_task.cancel()
-    if polling_task:
-        polling_task.cancel()
-    await db.close()
+        logger.info("SnapDeal API and background tasks started")
+        yield
+    finally:
+        stop_event.set()
+        if watcher_task:
+            watcher_task.cancel()
+            await asyncio.gather(watcher_task, return_exceptions=True)
+        if polling_task:
+            try:
+                await dp.stop_polling()
+            except RuntimeError:
+                pass
+            polling_task.cancel()
+            await asyncio.gather(polling_task, return_exceptions=True)
+        if bot:
+            await bot.session.close()
+        await db.close()
 
 
 app = FastAPI(title="SnapDeal TON NFT Escrow", lifespan=lifespan)
@@ -72,8 +116,13 @@ app.add_middleware(
 )
 
 
-class WalletBindRequest(BaseModel):
+class WalletProofRequest(BaseModel):
     wallet_address: str = Field(..., min_length=10, max_length=128)
+    network: str = Field(..., min_length=1, max_length=32)
+    payload: str = Field(..., min_length=20, max_length=256)
+    timestamp: int = Field(..., gt=0)
+    domain: dict
+    signature: str = Field(..., min_length=80, max_length=256)
 
 
 class CreateDealRequest(BaseModel):
@@ -109,6 +158,10 @@ class DisputeRequest(BaseModel):
     reason: str = Field(..., min_length=10, max_length=2000)
 
 
+class DisputeMessageRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=4000)
+
+
 class AdminNoteRequest(BaseModel):
     note: str = Field(default="", max_length=500)
 
@@ -122,11 +175,40 @@ class AdminDisputeResolution(BaseModel):
     resolution: str = Field(..., min_length=10, max_length=2000)
 
 
-def require_admin(tg_user: dict) -> int:
+def _admin_permissions(user_id: int) -> set[str]:
+    # Legacy ADMIN_TG_IDS remains a superadmin-only bootstrap path.
     allowed = {int(x.strip()) for x in settings.ADMIN_TG_IDS.split(",") if x.strip().isdigit()}
+    if user_id in allowed:
+        return {"*"}
+    try:
+        role_map = __import__("json").loads(settings.ADMIN_ROLE_MAP or "{}")
+    except (TypeError, ValueError):
+        logger.error("ADMIN_ROLE_MAP is invalid JSON; denying role-based admin access")
+        return set()
+    if not isinstance(role_map, dict):
+        return set()
+    roles = role_map.get(str(user_id), [])
+    if isinstance(roles, str):
+        roles = [item.strip() for item in roles.split(",") if item.strip()]
+    if not isinstance(roles, list):
+        return set()
+    permissions = set()
+    role_permissions = {
+        "finance": {"finance", "read"},
+        "disputes": {"disputes", "read"},
+        "support": {"read"},
+        "operator": {"read"},
+    }
+    for role in roles:
+        permissions.update(role_permissions.get(str(role).strip().lower(), set()))
+    return permissions
+
+
+def require_admin(tg_user: dict, permission: str = "read") -> int:
     user_id = int(tg_user["id"])
-    if user_id not in allowed:
-        raise HTTPException(status_code=403, detail="Доступ только для администратора")
+    permissions = _admin_permissions(user_id)
+    if "*" not in permissions and permission not in permissions:
+        raise HTTPException(status_code=403, detail="Недостаточно прав администратора")
     return user_id
 
 
@@ -188,7 +270,6 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
             "payout_automation_enabled": settings.PAYOUT_AUTOMATION_ENABLED,
             "escrow_wallet": ton_service.escrow_address,
             "commission_percent": str(settings.COMMISSION_PERCENT),
-            "min_commission_ton": str(settings.MIN_COMMISSION_TON),
             "gas_reserve_ton": str(settings.GAS_RESERVE_TON),
             "step_timeout_minutes": settings.STEP_TIMEOUT_MINUTES,
             "bot_username": settings.BOT_USERNAME,
@@ -196,14 +277,49 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
     }
 
 
-@app.post("/api/wallet")
-async def api_bind_wallet(payload: WalletBindRequest, tg_user: dict = Depends(get_current_tg_user)):
+@app.post("/api/wallet/proof/challenge")
+async def api_wallet_proof_challenge(tg_user: dict = Depends(get_current_tg_user)):
+    domain = urlsplit(settings.WEBAPP_URL).netloc
+    if not domain:
+        raise HTTPException(status_code=503, detail="TON Connect domain is not configured")
+    challenge = secrets.token_urlsafe(32)
+    await db.create_wallet_proof_challenge(int(tg_user["id"]), challenge, domain)
+    return {"proof": {"payload": challenge, "domain": domain}}
+
+
+@app.post("/api/wallet/proof/verify")
+async def api_wallet_proof_verify(payload: WalletProofRequest, tg_user: dict = Depends(get_current_tg_user)):
+    user_id = int(tg_user["id"])
     try:
         address = normalize_ton_address(payload.wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    user = await db.set_user_wallet(int(tg_user["id"]), address)
-    return {"user": user}
+    challenge = await db.get_wallet_proof_challenge(user_id, payload.payload)
+    if not challenge:
+        raise HTTPException(status_code=401, detail="Wallet proof challenge is missing, expired or already used")
+    expected_domain = urlsplit(settings.WEBAPP_URL).netloc
+    expected_network = "-3" if settings.TON_NETWORK.lower() == "testnet" else "-239"
+    if payload.network != expected_network:
+        raise HTTPException(status_code=400, detail="TON wallet is connected to the wrong network")
+    if challenge.get("domain") != expected_domain:
+        raise HTTPException(status_code=401, detail="Wallet proof domain changed; request a new challenge")
+    try:
+        verify_ton_connect_proof(
+            address=address, payload=payload.payload, timestamp=payload.timestamp,
+            domain=payload.domain, expected_domain=expected_domain,
+            signature_b64=payload.signature,
+            public_key_hex=await ton_service.get_wallet_public_key(address),
+        )
+    except (ValueError, KeyError) as exc:
+        raise HTTPException(status_code=401, detail="TON wallet proof is invalid") from exc
+    except Exception as exc:
+        logger.exception("TON wallet proof verification provider error")
+        raise HTTPException(status_code=502, detail="Не удалось проверить TON-кошелёк в сети") from exc
+    if not await db.consume_wallet_proof_challenge(user_id, payload.payload):
+        raise HTTPException(status_code=409, detail="Wallet proof challenge was already used")
+    await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
+    user = await db.set_user_wallet(user_id, address)
+    return {"verified": True, "user": user}
 
 
 @app.get("/api/nft/check")
@@ -238,12 +354,27 @@ async def api_create_deal(payload: CreateDealRequest, tg_user: dict = Depends(ge
         nft_info = await ton_service.get_nft_info(nft_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    await db.upsert_user(
-        user_id=user_id,
-        username=tg_user.get("username"),
-        first_name=tg_user.get("first_name"),
-        wallet_address=creator_wallet,
-    )
+    try:
+        allowed_collections = {
+            normalize_ton_address(item.strip())
+            for item in settings.NFT_ALLOWED_COLLECTIONS.split(",") if item.strip()
+        }
+    except ValueError as exc:
+        logger.error("NFT_ALLOWED_COLLECTIONS contains an invalid TON address")
+        raise HTTPException(status_code=503, detail="Список разрешённых NFT-коллекций настроен некорректно") from exc
+    collection_address = nft_info.get("collection_address")
+    try:
+        normalized_collection = normalize_ton_address(collection_address) if collection_address else None
+    except ValueError:
+        normalized_collection = None
+    if allowed_collections and normalized_collection not in allowed_collections:
+        raise HTTPException(status_code=403, detail="Коллекция NFT не входит в список разрешённых")
+    if settings.NFT_REQUIRE_VERIFIED and not nft_info.get("verified"):
+        raise HTTPException(status_code=403, detail="NFT не подтверждён как проверенный TONAPI актив")
+    linked_wallet = await db.get_user_wallet(user_id)
+    if not linked_wallet or not addresses_equal(linked_wallet, creator_wallet):
+        raise HTTPException(status_code=403, detail="Сначала подтвердите владение TON-кошельком через TON Connect")
+    await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
 
     ai_res = await ai_service.analyze_nft_and_terms(
         nft_info=nft_info,
@@ -294,12 +425,10 @@ async def api_join_deal(
         wallet_address = normalize_ton_address(payload.wallet_address)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    await db.upsert_user(
-        user_id=user_id,
-        username=tg_user.get("username"),
-        first_name=tg_user.get("first_name"),
-        wallet_address=wallet_address,
-    )
+    linked_wallet = await db.get_user_wallet(user_id)
+    if not linked_wallet or not addresses_equal(linked_wallet, wallet_address):
+        raise HTTPException(status_code=403, detail="Сначала подтвердите владение TON-кошельком через TON Connect")
+    await db.upsert_user(user_id=user_id, username=tg_user.get("username"), first_name=tg_user.get("first_name"))
     try:
         deal = await db.join_deal(deal_code, user_id, wallet_address)
     except ValueError as exc:
@@ -347,29 +476,15 @@ async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_
         raise HTTPException(status_code=404, detail="Сделка не найдена")
     if existing.get("seller_id") != user_id:
         raise HTTPException(status_code=403, detail="Вернуть NFT может только продавец")
-
-    deal = await db.claim_nft_refund(deal_code, user_id)
+    deal = await db.request_nft_refund(deal_code, user_id)
     if not deal:
-        raise HTTPException(status_code=409, detail="Возврат уже выполняется или недоступен для этой сделки")
-
-    try:
-        if not await ton_service.is_nft_owned_by_escrow(deal["nft_address"]):
-            await db.mark_refund_manual_review(deal_code, "Escrow ownership could not be confirmed")
-            raise HTTPException(status_code=409, detail="Не удалось подтвердить владение NFT; сделка отправлена на ручную проверку")
-        tx_hash = await ton_service.transfer_nft(deal["nft_address"], deal["seller_wallet"])
-        updated = await db.mark_nft_returned(deal_code, tx_hash)
-        if not updated:
-            await db.mark_refund_manual_review(deal_code, "Transfer submitted but DB finalization failed")
-            raise HTTPException(status_code=409, detail="Перевод отправлен, требуется ручная сверка")
-        await notify_deal_users(updated, f"↩️ <b>NFT по сделке {updated['deal_code']} возвращён продавцу.</b>")
-        return {"deal": serialize_deal(updated)}
-    except HTTPException:
-        raise
-    except Exception as exc:
-        # A timeout can occur after broadcast; keep the claim closed to prevent duplicate sends.
-        logger.exception("NFT refund requires manual reconciliation for %s", deal_code)
-        await db.mark_refund_manual_review(deal_code, str(exc))
-        raise HTTPException(status_code=502, detail="Результат перевода не подтверждён; сделка отправлена на ручную сверку")
+        raise HTTPException(status_code=409, detail="Возврат уже запрошен или недоступен для этой сделки")
+    await notify_deal_users(
+        deal,
+        f"↩️ Запрос возврата NFT по сделке {deal['deal_code']} принят. "
+        "Гарант проверит владение и выполнит возврат в фоновом режиме.",
+    )
+    return {"status": "queued", "deal": serialize_deal(deal)}
 
 
 @app.post("/api/deals/{deal_code}/messages")
@@ -472,6 +587,9 @@ async def api_wallet_withdraw(payload: WalletWithdrawRequest, tg_user: dict = De
         raise HTTPException(status_code=503, detail="Вывод реальных средств отключён до завершения проверки custody-настроек")
     try:
         destination = normalize_ton_address(payload.destination_wallet)
+        verified_wallet = await db.get_user_wallet(int(tg_user["id"]))
+        if not verified_wallet or not addresses_equal(verified_wallet, destination):
+            raise HTTPException(status_code=403, detail="Для вывода подтвердите владение кошельком и используйте привязанный адрес")
         withdrawal = await wallet_service.request_withdrawal(int(tg_user["id"]), payload.amount_ton, destination)
         return {"withdrawal": withdrawal}
     except ValueError as exc:
@@ -485,7 +603,7 @@ async def api_referrals(tg_user: dict = Depends(get_current_tg_user)):
 
 @app.get("/api/admin/wallets/{user_id}/history")
 async def api_admin_wallet_history(user_id: int, tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"transactions": await wallet_service.history(user_id, limit=100)}
 
 
@@ -500,31 +618,173 @@ async def api_open_dispute(deal_code: str, payload: DisputeRequest, tg_user: dic
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/deals/{deal_code}/dispute/messages")
+async def api_list_dispute_messages(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
+    try:
+        messages = await wallet_service.list_dispute_messages(deal_code, int(tg_user["id"]))
+        return {"messages": messages}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/api/deals/{deal_code}/dispute/messages")
+async def api_add_dispute_message(deal_code: str, payload: DisputeMessageRequest, tg_user: dict = Depends(get_current_tg_user)):
+    try:
+        message = await wallet_service.add_dispute_message(deal_code, int(tg_user["id"]), payload.message)
+        return {"message": message}
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/admin/finance/reconciliation")
+async def api_admin_finance_reconciliation(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user, "finance")
+    return {"reconciliation": await wallet_service.finance_reconciliation()}
+
+
+@app.get("/api/admin/audit-log")
+async def api_admin_audit_log(tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user, "finance")
+    return {"events": await wallet_service.admin_audit_log()}
+
+
+async def write_admin_audit(
+    admin_id: int, action: str, target_type: str | None = None,
+    target_id: str | None = None, reason: str | None = None,
+) -> None:
+    assert db.pool is not None
+    async with db.pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute(
+                "INSERT INTO users(id) VALUES($1) ON CONFLICT(id) DO NOTHING",
+                admin_id,
+            )
+            await conn.execute(
+                """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, reason)
+                   VALUES($1, $2, $3, $4, $5)""",
+                admin_id, action, target_type, target_id, (reason or "")[:1000],
+            )
+
+
+@app.get("/api/admin/users")
+async def api_admin_users(
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    require_admin(tg_user, "read")
+    assert db.pool is not None
+    term = q.strip()
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, username, first_name, wallet_address, vip_tier, deals_completed, created_at
+               FROM users
+               WHERE ($1 = '' OR id::text = $1 OR COALESCE(username,'') ILIKE '%' || $1 || '%'
+                      OR COALESCE(wallet_address,'') ILIKE '%' || $1 || '%')
+               ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+            term, limit, offset,
+        )
+    return {"users": [
+        {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(row).items()}
+        for row in rows
+    ]}
+
+
+@app.get("/api/admin/deals")
+async def api_admin_deals(
+    q: str = Query(default="", max_length=120),
+    limit: int = Query(default=50, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=10000),
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    require_admin(tg_user, "read")
+    assert db.pool is not None
+    term = q.strip()
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT deal_code, status, seller_id, buyer_id, nft_address, price_ton, fee_ton,
+                      payout_state, payout_error, created_at
+               FROM deals
+               WHERE ($1 = '' OR deal_code ILIKE '%' || $1 || '%'
+                      OR nft_address ILIKE '%' || $1 || '%'
+                      OR seller_id::text = $1 OR buyer_id::text = $1)
+               ORDER BY created_at DESC LIMIT $2 OFFSET $3""",
+            term, limit, offset,
+        )
+    return {"deals": [
+        {k: (str(v) if isinstance(v, Decimal) else v.isoformat() if hasattr(v, "isoformat") else v)
+         for k, v in dict(row).items()}
+        for row in rows
+    ]}
+
+
+@app.get("/api/admin/audit")
+async def api_admin_audit(
+    limit: int = Query(default=100, ge=1, le=200),
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    require_admin(tg_user, "finance")
+    assert db.pool is not None
+    async with db.pool.acquire() as conn:
+        rows = await conn.fetch(
+            """SELECT id, admin_user_id, action, target_type, target_id, reason, created_at
+               FROM admin_audit_log ORDER BY created_at DESC LIMIT $1""",
+            limit,
+        )
+    return {"events": [
+        {k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in dict(row).items()}
+        for row in rows
+    ]}
+
+
 @app.get("/api/admin/overview")
 async def api_admin_overview(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
-    return {"overview": await wallet_service.admin_overview()}
+    require_admin(tg_user, "finance")
+    overview = await wallet_service.admin_overview()
+    assert db.pool is not None
+    async with db.pool.acquire() as conn:
+        overview.update({
+            "total_users": overview.get("users", 0),
+            "total_deals": await conn.fetchval("SELECT COUNT(*) FROM deals"),
+            "active_deals": await conn.fetchval("SELECT COUNT(*) FROM deals WHERE status NOT IN ('completed','cancelled','refunded')"),
+            "completed_deals": await conn.fetchval("SELECT COUNT(*) FROM deals WHERE status='completed'"),
+            "gross_volume_ton": str(await conn.fetchval("SELECT COALESCE(SUM(price_ton),0) FROM deals WHERE status='completed'")),
+            "fees_ton": str(await conn.fetchval("SELECT COALESCE(SUM(fee_ton),0) FROM deals WHERE status='completed'")),
+            "wallet_liability_ton": str(Decimal(overview.get("user_available_ton") or "0") + Decimal(overview.get("user_locked_ton") or "0")),
+            "pending_deposits": overview.get("pending_deposit_reviews", 0),
+            "pending_withdrawals": overview.get("pending_withdrawals", 0),
+            "pending_payouts": overview.get("pending_wallet_payouts", 0)
+                + await conn.fetchval("SELECT COUNT(*) FROM deals WHERE payment_source='chain' AND status='paid' AND payout_state IN ('pending','sending','nft_sent','seller_paid','fee_paid','manual_review')"),
+            "open_disputes": overview.get("open_disputes", 0),
+        })
+    return {"overview": overview}
 
 
 @app.get("/api/admin/withdrawals")
 async def api_admin_withdrawals(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"withdrawals": await wallet_service.admin_withdrawals()}
 
 
 @app.get("/api/admin/deposit-reviews")
 async def api_admin_deposit_reviews(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"reviews": await wallet_service.admin_deposit_reviews()}
 
 
 @app.post("/api/admin/deposit-reviews/{review_id}/credit")
 async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     if settings.TON_NETWORK.lower() != "testnet" and not settings.WALLET_CUSTODY_ENABLED:
         raise HTTPException(status_code=503, detail="Зачисление в mainnet отключено до проверки custody-настроек")
     try:
         await wallet_service.credit_deposit_review(review_id, admin_id)
+        await write_admin_audit(admin_id, "deposit_review_credit", "deposit_review", str(review_id))
         return {"status": "credited"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -532,35 +792,38 @@ async def api_admin_credit_deposit_review(review_id: int, tg_user: dict = Depend
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/approve")
 async def api_admin_approve_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
-        await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
-        return {"status": "approved"}
+        result = await wallet_service.approve_withdrawal(withdrawal_id, admin_id, payload.note)
+        await write_admin_audit(admin_id, "withdrawal_approve", "withdrawal", str(withdrawal_id), payload.note)
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 @app.get("/api/admin/chain-payouts")
 async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"payouts": await db.list_chain_payouts_for_review()}
 
 @app.get("/api/admin/refunds")
+@app.get("/api/admin/nft-refunds")
 async def api_admin_refunds(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
-    return {"refunds": await db.list_refunds_for_review()}
+    require_admin(tg_user, "finance")
+    return {"refunds": await db.list_refunds_for_review(limit=200)}
 
 
 @app.get("/api/admin/disputes")
 async def api_admin_disputes(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "disputes")
     return {"disputes": await wallet_service.admin_disputes()}
 
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/reject")
 async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
         await wallet_service.reject_withdrawal(withdrawal_id, admin_id, payload.note)
+        await write_admin_audit(admin_id, "withdrawal_reject", "withdrawal", str(withdrawal_id), payload.note)
         return {"status": "rejected"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -568,10 +831,11 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
 async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
-        await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
-        return {"status": "paid"}
+        result = await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
+        await write_admin_audit(admin_id, "withdrawal_mark_paid", "withdrawal", str(withdrawal_id), payload.tx_hash)
+        return result
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
@@ -579,31 +843,44 @@ async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidR
 
 @app.get("/api/admin/payouts")
 async def api_admin_wallet_payouts(tg_user: dict = Depends(get_current_tg_user)):
-    require_admin(tg_user)
+    require_admin(tg_user, "finance")
     return {"payouts": await db.admin_wallet_payouts()}
 
 
 @app.post("/api/admin/payouts/{deal_code}/confirm-nft-sent")
 async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "finance")
     try:
         await db.admin_confirm_wallet_nft_sent(deal_code, payload.tx_hash, admin_id)
+        await write_admin_audit(admin_id, "wallet_payout_reconcile", "deal", deal_code, payload.tx_hash)
         return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
+@app.get("/api/admin/disputes/{dispute_id}/messages")
+async def api_admin_dispute_messages(dispute_id: int, tg_user: dict = Depends(get_current_tg_user)):
+    require_admin(tg_user, "disputes")
+    return {"messages": await wallet_service.list_admin_dispute_messages(dispute_id)}
+
+
 @app.post("/api/admin/disputes/{dispute_id}/resolve")
 async def api_admin_resolve_dispute(dispute_id: int, payload: AdminDisputeResolution, tg_user: dict = Depends(get_current_tg_user)):
-    admin_id = require_admin(tg_user)
+    admin_id = require_admin(tg_user, "disputes")
     try:
         await wallet_service.resolve_dispute(dispute_id, admin_id, payload.decision, payload.resolution)
+        await write_admin_audit(admin_id, "dispute_resolve", "dispute", str(dispute_id), payload.resolution)
         return {"status": "resolved", "decision": payload.decision}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
 app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/admin")
+async def admin_index():
+    return FileResponse(str(FRONTEND_DIR / "admin.html"))
 
 
 @app.get("/")

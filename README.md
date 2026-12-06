@@ -1,33 +1,48 @@
 # SnapDeal — Автоматический NFT-гарант в Telegram Mini App (сеть TON)
 
-Готовый проект для деплоя на **Render** с базой данных **PostgreSQL (Neon)**, интеграцией **TON Connect**, проверкой блокчейна через **TON API (`tonapi.io`)**, автоматической выплатой активов через `tonutils` и встроенным **ИИ-модулем** (анти-скам проверка NFT и помощник в сделке).
+SnapDeal — Telegram Mini App для NFT-сделок в TON с PostgreSQL, TON Connect и проверкой транзакций через TON API. **Бесплатный Render-режим предназначен для разработки и мониторинга Testnet; он не является гарантированно круглосуточной финансовой инфраструктурой. Автоматические выплаты в этом режиме выключены.**
 
 ## Структура репозитория
-- `render.yaml` — конфигурация деплоя на Render
-- `requirements.txt` — зависимости Python
-- `schema.sql` — таблицы PostgreSQL (`users`, `deals`, `transactions_log`, `deal_messages`)
-- `app/config.py` — настройки, экономика (`5%`, минимум `0.2 TON`, резерв газа `0.15 TON`, таймер `20 мин`)
-- `app/database.py` — работа с PostgreSQL и блокировками транзакций (`FOR UPDATE`)
-- `app/ton_service.py` — работа с TON API, проверка NFT и отправка NFT/TON с `ESCROW_WALLET`
-- `app/ai_service.py` — ИИ-проверка коллекций на подделки и чат-помощник внутри сделки
-- `app/worker.py` — фоновый воркер отслеживания входящих NFT и оплат в сети TON
-- `app/bot.py` — Telegram-бот (`aiogram 3`) и уведомления
-- `app/main.py` — FastAPI API + статика Mini App
-- `frontend/` — интерфейс Mini App в графитово-тёмной теме с неоново-голубыми и золотыми акцентами
+- `render.yaml` — один бесплатный Render Web Service без платного Background Worker
+- `app/main.py` — FastAPI, Telegram polling и read-only TON watcher в одном web-процессе
+- `app/worker_main.py` — отдельный runtime для изолированного подписывающего Worker (платный хост/VPS)
+- `app/worker.py` — TON watcher, обработка входящих событий и payout jobs
+- `app/config.py` — настройки сети, кошельков, комиссий и безопасных флагов
+- `app/database.py` — PostgreSQL, транзакции и блокировки
+- `app/ton_service.py` — read-only TON API client и отдельная инициализация signing wallet
+- `app/wallet_service.py` — внутренний ledger, депозиты и выводы
+- `schema.sql` — схема PostgreSQL и идемпотентные миграции
+- `TESTNET_E2E_RUNBOOK.md` — инструкция полного Testnet-прогона
+- `deploy/WORKER_VPS.md` — отдельный подписывающий Worker на Ubuntu/Debian VPS
+- `frontend/` — Telegram Mini App
 
-## Как запустить на Render
-1. Создайте новый репозиторий на GitHub и загрузите все файлы из архива.
-2. Зарегистрируйте бесплатный API-ключ на [tonapi.io](https://tonapi.io).
-3. Создайте 2 новых кошелька в Tonkeeper:
-   - **Кошелёк гаранта (`ESCROW_MNEMONIC`)** — 24 слова сид-фразы (пополните его на ~`0.5–1 TON` для стартового газа).
-   - **Кошелёк прибыли (`FEE_WALLET`)** — публичный адрес `UQ...`, куда автоматически улетает ваша комиссия `5%`.
-4. На **Render** нажмите **New + → Blueprint** (или **Web Service**), подключите репозиторий и заполните переменные окружения из `.env.example`:
-   - `BOT_TOKEN`, `BOT_USERNAME`, `WEBAPP_URL`
-   - `DATABASE_URL` (строка подключения из Neon)
-   - `TONAPI_KEY`, `ESCROW_MNEMONIC`, `FEE_WALLET`
-   - `AI_API_KEY`, `AI_BASE_URL`, `AI_MODEL`
-5. В `@BotFather` пропишите адрес вашего Render-сервиса в настройках кнопки меню / Web App.
+## Бесплатный Render-режим
 
+Blueprint создаёт только один Web Service:
+```bash
+uvicorn app.main:app --host 0.0.0.0 --port $PORT
+```
+
+Этот процесс обслуживает HTTP, Telegram long polling и read-only TON watcher. В нём **не загружается `ESCROW_MNEMONIC` и не создаётся signing wallet**. В Render должны быть заданы `BOT_TOKEN`, `DATABASE_URL`, `TONAPI_KEY`, `TON_NETWORK=testnet`, публичный `ESCROW_ADDRESS`, `WEBAPP_URL` и остальные используемые приложением настройки. Удалите `ESCROW_MNEMONIC` из Environment существующего Render Web Service, если он там ранее был сохранён.
+
+GitHub Actions workflow `.github/workflows/keepalive.yml` раз в пять минут обращается к `/health`, чтобы по возможности не давать Render Free уснуть. **GitHub не гарантирует точное время запуска расписания**, а Render Free может засыпать; в периоды задержек бот и TON watcher будут временно недоступны. После пробуждения watcher продолжит проверять накопившуюся историю, но этот режим нельзя использовать как гарантию своевременного исполнения финансовых операций.
+
+В этом режиме `WALLET_CUSTODY_ENABLED=false` и `PAYOUT_AUTOMATION_ENABLED=false`. Сервис может принимать и проверять события, но не отправляет TON/NFT автоматически. Не включайте эти флаги и не переводите этот бесплатный процесс на Mainnet для реальных сделок.
+
+## Отдельный подписывающий Worker
+
+Для автоматических выплат нужен отдельный постоянно работающий процесс с signing mnemonic, отдельной базой/окружением и контролем единственного экземпляра:
+```bash
+python -m app.worker_main
+```
+Используйте платный Background Worker или отдельный Linux VPS по инструкции [deploy/WORKER_VPS.md](deploy/WORKER_VPS.md). Не помещайте signing mnemonic в публичный API. Полный Testnet E2E и независимая проверка обязательны до включения выплат.
+
+Для локальной установки зависимостей:
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+```
 
 ## Production hardening notes
 
@@ -71,3 +86,26 @@ The internal wallet is an accounting ledger backed by PostgreSQL. It is not a cu
 2. Use a dedicated TON Testnet wallet and Testnet TONAPI key. Verify exact deposits, wrong-amount review, duplicate event handling, withdrawal approval/rejection, a successful payout, and worker restart during a payout.
 3. Verify that every ledger delta reconciles to `wallet_accounts` and platform ledger totals.
 4. Only then consider enabling real deposits and withdrawals. Enabling mainnet flags is an operator decision and is not performed by this deployment.
+
+
+### Admin roles and NFT collection policy
+
+Existing `ADMIN_TG_IDS` entries retain full superadmin access. For least-privilege access, configure `ADMIN_ROLE_MAP` as a JSON object keyed by Telegram numeric user ID, for example:
+
+```json
+{"123456789":["finance"],"234567890":["disputes"],"345678901":["support"]}
+```
+
+Roles: `finance` (wallet/deposit/withdrawal/payout operations and finance views), `disputes` (dispute review and resolution), `support` and `operator` (read-only overview). Unknown roles and malformed role maps grant no access. Keep the legacy superadmin list restricted.
+
+Optional NFT safeguards: set `NFT_ALLOWED_COLLECTIONS` to a comma-separated list of normalized TON collection addresses to restrict new deals to those collections. Set `NFT_REQUIRE_VERIFIED=true` to reject NFTs not marked verified by TONAPI. Both safeguards are opt-in for backwards compatibility; configure and validate them before accepting real assets.
+
+
+### Two-person approval for high-value withdrawals
+
+Withdrawals at or above `HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON` (default: `10` TON) require approval from two distinct finance administrators before entering the worker's approved queue. The first approval is recorded and leaves the withdrawal in `pending_review`; the second distinct administrator completes approval. Repeated approval by the same administrator does not count twice. Lower-value withdrawals retain the existing single-approval flow. Set a threshold appropriate to operational policy before enabling custody; the worker never receives a withdrawal until the database status becomes `approved`.
+
+
+### Testnet end-to-end rehearsal
+
+Use [`TESTNET_E2E_RUNBOOK.md`](TESTNET_E2E_RUNBOOK.md) for the isolated two-wallet TON Testnet lifecycle, negative cases, worker-restart recovery check, and required evidence. Testnet chain payouts require both `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`; leave both false except during a controlled rehearsal with dedicated Testnet signing material. A passing unit suite does not replace a live Testnet rehearsal.
