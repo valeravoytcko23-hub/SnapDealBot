@@ -11,7 +11,7 @@ class RuntimeSeparationTests(unittest.TestCase):
         source = (ROOT / relative_path).read_text(encoding="utf-8")
         return ast.parse(source)
 
-    def test_api_lifespan_does_not_start_background_consumers(self):
+    def test_free_web_lifespan_starts_background_consumers(self):
         tree = self._tree("app/main.py")
         lifespan = next(
             node for node in tree.body
@@ -20,10 +20,24 @@ class RuntimeSeparationTests(unittest.TestCase):
         referenced_names = {
             node.id for node in ast.walk(lifespan) if isinstance(node, ast.Name)
         }
-        self.assertNotIn("watcher_loop", referenced_names)
-        self.assertNotIn("dp", referenced_names)
-        self.assertNotIn("bot", referenced_names)
+        self.assertIn("watcher_loop", referenced_names)
+        self.assertIn("dp", referenced_names)
+        self.assertIn("bot", referenced_names)
+        self.assertIn("init_client", referenced_names)
         self.assertNotIn("init_wallet", referenced_names)
+
+    def test_free_render_blueprint_has_no_paid_worker_or_signing_secret(self):
+        blueprint = (ROOT / "render.yaml").read_text(encoding="utf-8")
+        self.assertNotIn("type: worker", blueprint)
+        self.assertNotIn("ESCROW_MNEMONIC", blueprint)
+
+    def test_read_only_ton_client_does_not_load_signing_material(self):
+        tree = self._tree("app/ton_service.py")
+        service = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "TonService")
+        init_client = next(node for node in service.body if isinstance(node, ast.FunctionDef) and node.name == "init_client")
+        names = {node.id for node in ast.walk(init_client) if isinstance(node, ast.Name)}
+        self.assertNotIn("ESCROW_MNEMONIC", names)
+        self.assertNotIn("WalletV4R2", names)
 
     def test_api_wallet_address_is_public_config_not_lazy_signer_init(self):
         tree = self._tree("app/ton_service.py")
