@@ -69,3 +69,11 @@ A successful mocked/unit test suite is not a substitute for this live Testnet re
 ## NFT recipient receipt gate
 
 For each NFT payout/refund scenario, inspect the recipient account transaction history and confirm the TEP-62 ownership notification identifies the exact NFT item, expected escrow previous owner, and intended recipient. Confirm the receipt trace is finalized and the current NFT owner matches the recipient. A successful escrow broadcast or current-owner-only response is insufficient. Also verify that the admin reconciliation endpoint ignores client-supplied hashes and performs this chain verification itself. Exercise missing notification, wrong NFT item, wrong previous owner, wrong recipient, unfinalized trace, and provider outage; every negative case must remain quarantined without resending or settling.
+
+## Manual recovery rehearsal
+
+1. Cause an interrupted chain payout after an NFT or TON step and confirm it is quarantined.
+2. Open the finance panel and use **Сверить все receipts**. It must independently discover and verify the NFT recipient receipt, exact seller TON receipt, and fee receipt. If any leg is absent or mismatched, it must refuse settlement and must not broadcast a replacement.
+3. Cause an interrupted NFT refund and confirm it enters `refund_review`.
+4. Use **Проверить возврат NFT**. It must confirm the exact NFT item, escrow previous owner, seller recipient, finalized trace, and current seller ownership before marking refunded.
+5. Confirm each recovery writes receipt hashes and an admin audit event; replaying the action must not increment completed-deal counters twice.
