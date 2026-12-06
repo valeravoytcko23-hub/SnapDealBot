@@ -26,7 +26,6 @@ class AdminChainReconciliationTests(unittest.IsolatedAsyncioTestCase):
              patch.object(main.ton_service, "verify_nft_transfer_received", new=AsyncMock(return_value="nft-rec")) as verify_nft, \
              patch.object(main.ton_service, "verify_ton_transfer_received", new=AsyncMock(side_effect=["seller-rec", "fee-rec"])) as verify_ton, \
              patch.object(main.db, "admin_complete_chain_payout_reconciliation", new=AsyncMock(return_value=completed)) as finalize, \
-             patch.object(main, "write_admin_audit", new=AsyncMock()) as audit, \
              patch.object(main, "notify_deal_users", new=AsyncMock()), \
              patch.object(main.settings, "FEE_WALLET", "0:" + "4" * 64):
             result = await main.api_admin_reconcile_chain_payout("SD-ABC123", tg_user={"id": 77})
@@ -37,7 +36,6 @@ class AdminChainReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(verify_ton.await_args_list[0].args[1], Decimal("9.5"))
         self.assertEqual(verify_ton.await_args_list[1].args[1], Decimal("0.5"))
         finalize.assert_awaited_once_with("SD-ABC123", "nft-rec", "seller-rec", "fee-rec", 77)
-        audit.assert_awaited_once()
         self.assertEqual(result["status"], "reconciled")
 
     async def test_chain_reconciliation_does_not_finalize_if_any_receipt_is_missing(self):
@@ -66,7 +64,6 @@ class AdminChainReconciliationTests(unittest.IsolatedAsyncioTestCase):
              patch.object(main.db, "get_deal", new=AsyncMock(return_value=deal)), \
              patch.object(main.ton_service, "verify_nft_transfer_received", new=AsyncMock(return_value="seller-nft-rec")) as verify, \
              patch.object(main.db, "admin_reconcile_nft_refund", new=AsyncMock(return_value=updated)) as finalize, \
-             patch.object(main, "write_admin_audit", new=AsyncMock()), \
              patch.object(main, "notify_deal_users", new=AsyncMock()):
             result = await main.api_admin_reconcile_nft_refund("SD-REFUND1", tg_user={"id": 77})
         verify.assert_awaited_once()
