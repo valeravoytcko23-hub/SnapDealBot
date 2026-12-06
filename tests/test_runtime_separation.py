@@ -23,7 +23,8 @@ class RuntimeSeparationTests(unittest.TestCase):
         self.assertIn("watcher_loop", referenced_names)
         self.assertIn("dp", referenced_names)
         self.assertIn("bot", referenced_names)
-        self.assertIn("init_wallet", referenced_names)
+        self.assertIn("init_client", referenced_names)
+        self.assertNotIn("init_wallet", referenced_names)
 
     def test_api_wallet_address_is_public_config_not_lazy_signer_init(self):
         tree = self._tree("app/ton_service.py")
