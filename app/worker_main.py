@@ -11,13 +11,45 @@ from app.worker import watcher_loop
 
 logger = logging.getLogger("snapdeal.worker_runtime")
 
+def validate_worker_runtime(config=settings) -> None:
+    """Fail closed unless a signing rehearsal is explicitly isolated on Testnet."""
+    custody = bool(config.WALLET_CUSTODY_ENABLED)
+    payouts = bool(config.PAYOUT_AUTOMATION_ENABLED)
+    worker_consumers = (
+        bool(config.WORKER_BLOCKCHAIN_WATCHER_ENABLED)
+        or bool(config.WORKER_TELEGRAM_POLLING_ENABLED)
+    )
+    if worker_consumers and bool(config.API_BACKGROUND_TASKS_ENABLED):
+        raise RuntimeError(
+            "Disable API_BACKGROUND_TASKS_ENABLED before starting dedicated worker consumers"
+        )
+
+    if not (custody and payouts):
+        # A partial opt-in is deliberately treated as read-only, never as signing permission.
+        return
+
+    if str(config.TON_NETWORK).strip().lower() != "testnet":
+        raise RuntimeError("Signing and automatic payouts are restricted to TON Testnet in this release")
+    if not bool(config.TESTNET_PAYOUT_REHEARSAL_ENABLED):
+        raise RuntimeError("Set TESTNET_PAYOUT_REHEARSAL_ENABLED=true only for a supervised Testnet rehearsal")
+    if not bool(config.WORKER_BLOCKCHAIN_WATCHER_ENABLED):
+        raise RuntimeError("Enable WORKER_BLOCKCHAIN_WATCHER_ENABLED for the isolated payout rehearsal")
+    if not bool(config.WORKER_TELEGRAM_POLLING_ENABLED):
+        raise RuntimeError("Enable WORKER_TELEGRAM_POLLING_ENABLED after the API polling cutover")
+    required = ("DATABASE_URL", "TONAPI_KEY", "ESCROW_ADDRESS", "ESCROW_MNEMONIC", "FEE_WALLET")
+    missing = [name for name in required if not str(getattr(config, name, "") or "").strip()]
+    if missing:
+        raise RuntimeError("Testnet payout rehearsal is missing required settings: " + ", ".join(missing))
+
+
 # A session-level PostgreSQL lock makes the dedicated worker a singleton across
 # Render instances. Keep the connection checked out for the entire worker life.
 WORKER_ADVISORY_LOCK_ID = 0x534E41504445414C
 
 
 def initialize_ton_runtime() -> None:
-    """Keep the worker read-only unless custody and payout opt-ins are both explicit."""
+    """Keep the worker read-only unless a guarded Testnet rehearsal is explicitly configured."""
+    validate_worker_runtime()
     if settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED:
         ton_service.init_wallet()
         logger.warning("TON signing wallet initialized in dedicated worker")
@@ -54,7 +86,8 @@ async def release_worker_lock(pool, connection) -> None:
 
 
 async def run_worker() -> None:
-    """Run Telegram polling and blockchain jobs in one dedicated Render worker."""
+    """Run Telegram polling and blockchain jobs in one dedicated worker."""
+    validate_worker_runtime()
     await db.connect()
     worker_lock_connection = None
     watcher_task = None

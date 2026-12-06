@@ -33,15 +33,15 @@ Telegram polling и TON watcher защищены разными PostgreSQL sessi
 
 GitHub Actions workflow `.github/workflows/keepalive.yml` раз в пять минут обращается к `/health`, чтобы по возможности не давать Render Free уснуть. **GitHub не гарантирует точное время запуска расписания**, а Render Free может засыпать; в периоды задержек бот и TON watcher будут временно недоступны. После пробуждения watcher продолжит проверять накопившуюся историю, но этот режим нельзя использовать как гарантию своевременного исполнения финансовых операций.
 
-В этом режиме `WALLET_CUSTODY_ENABLED=false` и `PAYOUT_AUTOMATION_ENABLED=false`. Сервис может принимать и проверять события, но не отправляет TON/NFT автоматически. Не включайте эти флаги и не переводите этот бесплатный процесс на Mainnet для реальных сделок.
+В этом режиме `WALLET_CUSTODY_ENABLED=false`, `PAYOUT_AUTOMATION_ENABLED=false` и `TESTNET_PAYOUT_REHEARSAL_ENABLED=false`. Сервис может принимать и проверять события, но не отправляет TON/NFT автоматически. Не включайте эти флаги в бесплатном Web Service и не переводите его на Mainnet.
 
 ## Отдельный подписывающий Worker
 
-Для автоматических выплат нужен отдельный постоянно работающий процесс с signing mnemonic, отдельной базой/окружением и контролем единственного экземпляра:
+Для автоматических выплат нужен отдельный постоянно работающий процесс с signing mnemonic, изолированным окружением и контролем единственного экземпляра. На бесплатном тарифе этот процесс не предоставляется как постоянный сервис; GitHub Actions/keepalive не заменяют его. На текущем этапе разрешён только контролируемый Testnet-прогон, не Mainnet:
 ```bash
 python -m app.worker_main
 ```
-Используйте платный Background Worker или отдельный Linux VPS по инструкции [deploy/WORKER_VPS.md](deploy/WORKER_VPS.md). Не помещайте signing mnemonic в публичный API. Полный Testnet E2E и независимая проверка обязательны до включения выплат.
+Используйте отдельный Linux-хост/VPS только когда появится бюджет; до этого не запускайте signing worker и не включайте реальные выплаты. Не помещайте signing mnemonic в публичный API. Для supervised Testnet rehearsal дополнительно требуется `TESTNET_PAYOUT_REHEARSAL_ENABLED=true` вместе с обоими payout-флагами, отдельным Testnet mnemonic, Testnet fee wallet, disposable PostgreSQL и отключёнными API consumers. Worker теперь откажется стартовать при Mainnet, отсутствии ключевых параметров, отсутствии отдельного opt-in или риске второго poller/watcher. Полный Testnet E2E и независимая проверка обязательны до любых реальных выплат.
 
 Для локальной установки зависимостей:
 ```bash

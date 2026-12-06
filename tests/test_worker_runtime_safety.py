@@ -32,6 +32,16 @@ class WorkerRuntimeSafetyTests(unittest.TestCase):
     def test_signer_is_loaded_only_after_both_explicit_opt_ins(self):
         with patch.object(worker_main.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker_main.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker_main.settings, "TESTNET_PAYOUT_REHEARSAL_ENABLED", True), \
+             patch.object(worker_main.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker_main.settings, "WORKER_BLOCKCHAIN_WATCHER_ENABLED", True), \
+             patch.object(worker_main.settings, "WORKER_TELEGRAM_POLLING_ENABLED", True), \
+             patch.object(worker_main.settings, "API_BACKGROUND_TASKS_ENABLED", False), \
+             patch.object(worker_main.settings, "DATABASE_URL", "postgresql://testnet-db"), \
+             patch.object(worker_main.settings, "TONAPI_KEY", "testnet-key"), \
+             patch.object(worker_main.settings, "ESCROW_ADDRESS", "testnet-escrow"), \
+             patch.object(worker_main.settings, "ESCROW_MNEMONIC", "testnet-only-mnemonic"), \
+             patch.object(worker_main.settings, "FEE_WALLET", "testnet-fee-wallet"), \
              patch.object(worker_main.ton_service, "init_client") as init_client, \
              patch.object(worker_main.ton_service, "init_wallet") as init_wallet:
             worker_main.initialize_ton_runtime()
