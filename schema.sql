@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS deals (
     ton_payout_tx TEXT,
     fee_payout_tx TEXT,
     refund_tx TEXT,
+    nft_payout_receipt_tx TEXT,
+    ton_payout_receipt_tx TEXT,
+    fee_payout_receipt_tx TEXT,
+    refund_receipt_tx TEXT,
 
     step_expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -203,6 +207,10 @@ CREATE TABLE IF NOT EXISTS referral_rewards (
 
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS payment_source VARCHAR(16) NOT NULL DEFAULT 'chain';
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_state VARCHAR(24) NOT NULL DEFAULT 'none';
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS nft_payout_receipt_tx TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS ton_payout_receipt_tx TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS fee_payout_receipt_tx TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS refund_receipt_tx TEXT;
 
 CREATE TABLE IF NOT EXISTS wallet_platform_account (
     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
