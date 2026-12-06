@@ -200,8 +200,13 @@ class ChainPayoutSafetyTests(unittest.TestCase):
         asyncio.run(run())
 
     def test_admin_wallet_reconciliation_preserves_existing_submission_hash(self):
+        class SuccessfulConnection(FakeConnection):
+            async def execute(self, query, *args):
+                self.queries.append((query, args))
+                return "UPDATE 1"
+
         async def run():
-            conn = FakeConnection()
+            conn = SuccessfulConnection()
             db = Database()
             db.pool = FakePool(conn)
             await db.admin_confirm_wallet_nft_sent("SD-WALLET1", "recipient-receipt", 77)
