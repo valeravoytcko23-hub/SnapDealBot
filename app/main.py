@@ -691,8 +691,8 @@ async def write_admin_audit(
                 admin_id,
             )
             await conn.execute(
-                """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, reason)
-                   VALUES($1, $2, $3, $4, $5)""",
+                """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, details)
+                   VALUES($1, $2, $3, $4, jsonb_build_object('reason', $5::text))""",
                 admin_id, action, target_type, target_id, (reason or "")[:1000],
             )
 
@@ -770,7 +770,8 @@ async def api_admin_audit(
     assert db.pool is not None
     async with db.pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT id, admin_user_id, action, target_type, target_id, reason, created_at
+            """SELECT id, admin_user_id, action, target_type, target_id,
+                      COALESCE(details->>'reason', details::text, '') AS reason, created_at
                FROM admin_audit_log ORDER BY created_at DESC LIMIT $1""",
             limit,
         )
