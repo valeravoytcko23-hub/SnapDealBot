@@ -1,38 +1,41 @@
 # SnapDeal — Автоматический NFT-гарант в Telegram Mini App (сеть TON)
 
-Готовый проект для деплоя на **Render** с базой данных **PostgreSQL (Neon)**, интеграцией **TON Connect**, проверкой блокчейна через **TON API (`tonapi.io`)**, автоматической выплатой активов через `tonutils` и встроенным **ИИ-модулем** (анти-скам проверка NFT и помощник в сделке).
+SnapDeal — Telegram Mini App для NFT-сделок в TON с PostgreSQL, TON Connect и проверкой транзакций через TON API. **Бесплатный Render-режим предназначен для разработки и мониторинга Testnet; он не является гарантированно круглосуточной финансовой инфраструктурой. Автоматические выплаты в этом режиме выключены.**
 
 ## Структура репозитория
-- `render.yaml` — Render Blueprint: HTTP API и отдельный Background Worker
-- `app/main.py` — только FastAPI API и Mini App; не запускает Telegram polling или TON watcher
-- `app/worker_main.py` — отдельный runtime для Telegram polling и фоновых TON-задач
-- `app/worker.py` — watcher, обработка входящих TON-событий и payout jobs
+- `render.yaml` — один бесплатный Render Web Service без платного Background Worker
+- `app/main.py` — FastAPI, Telegram polling и read-only TON watcher в одном web-процессе
+- `app/worker_main.py` — отдельный runtime для изолированного подписывающего Worker (платный хост/VPS)
+- `app/worker.py` — TON watcher, обработка входящих событий и payout jobs
 - `app/config.py` — настройки сети, кошельков, комиссий и безопасных флагов
 - `app/database.py` — PostgreSQL, транзакции и блокировки
-- `app/ton_service.py` — TON API, проверка NFT и транзакций, отправка активов
+- `app/ton_service.py` — read-only TON API client и отдельная инициализация signing wallet
 - `app/wallet_service.py` — внутренний ledger, депозиты и выводы
 - `schema.sql` — схема PostgreSQL и идемпотентные миграции
 - `TESTNET_E2E_RUNBOOK.md` — инструкция полного Testnet-прогона
-- `deploy/WORKER_VPS.md` — запуск отдельного Worker на Ubuntu/Debian VPS без Render Background Worker
+- `deploy/WORKER_VPS.md` — отдельный подписывающий Worker на Ubuntu/Debian VPS
 - `frontend/` — Telegram Mini App
 
-## Развёртывание
+## Бесплатный Render-режим
 
-### HTTP API
-Существующий Render Web Service обслуживает только HTTP API:
+Blueprint создаёт только один Web Service:
 ```bash
 uvicorn app.main:app --host 0.0.0.0 --port $PORT
 ```
-API использует публичный `ESCROW_ADDRESS`; мнемоника подписи не должна находиться в окружении API.
 
-### Фоновый Worker
-Telegram polling и TON watcher должны работать в отдельном постоянно запущенном процессе:
+Этот процесс обслуживает HTTP, Telegram long polling и read-only TON watcher. В нём **не загружается `ESCROW_MNEMONIC` и не создаётся signing wallet**. В Render должны быть заданы `BOT_TOKEN`, `DATABASE_URL`, `TONAPI_KEY`, `TON_NETWORK=testnet`, публичный `ESCROW_ADDRESS`, `WEBAPP_URL` и остальные используемые приложением настройки. Удалите `ESCROW_MNEMONIC` из Environment существующего Render Web Service, если он там ранее был сохранён.
+
+GitHub Actions workflow `.github/workflows/keepalive.yml` раз в пять минут обращается к `/health`, чтобы по возможности не давать Render Free уснуть. **GitHub не гарантирует точное время запуска расписания**, а Render Free может засыпать; в периоды задержек бот и TON watcher будут временно недоступны. После пробуждения watcher продолжит проверять накопившуюся историю, но этот режим нельзя использовать как гарантию своевременного исполнения финансовых операций.
+
+В этом режиме `WALLET_CUSTODY_ENABLED=false` и `PAYOUT_AUTOMATION_ENABLED=false`. Сервис может принимать и проверять события, но не отправляет TON/NFT автоматически. Не включайте эти флаги и не переводите этот бесплатный процесс на Mainnet для реальных сделок.
+
+## Отдельный подписывающий Worker
+
+Для автоматических выплат нужен отдельный постоянно работающий процесс с signing mnemonic, отдельной базой/окружением и контролем единственного экземпляра:
 ```bash
 python -m app.worker_main
 ```
-Worker использует ту же PostgreSQL базу, что и API, и отдельный `ESCROW_MNEMONIC`. PostgreSQL advisory lock не позволяет запустить два активных экземпляра.
-
-Render Blueprint содержит платный Background Worker. Если Render не подходит, разверните Worker на отдельном Linux VPS по инструкции [deploy/WORKER_VPS.md](deploy/WORKER_VPS.md). Не запускайте Worker внутри HTTP API ради обхода тарифа: это смешивает границы доступа к signing mnemonic и может привести к остановке polling при рестарте веб-процесса.
+Используйте платный Background Worker или отдельный Linux VPS по инструкции [deploy/WORKER_VPS.md](deploy/WORKER_VPS.md). Не помещайте signing mnemonic в публичный API. Полный Testnet E2E и независимая проверка обязательны до включения выплат.
 
 Для локальной установки зависимостей:
 ```bash
