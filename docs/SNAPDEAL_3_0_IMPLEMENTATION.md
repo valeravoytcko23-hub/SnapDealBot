@@ -18,8 +18,9 @@ This document tracks the first hardening tranche. It is intentionally conservati
 
 - Python compilation and Pyflakes.
 - JavaScript syntax checks for the Mini App and admin panel.
-- Unit tests (112 passed on the commit before the PostgreSQL CI rehearsal was added; latest branch CI must be green before merge).
-- PostgreSQL schema rehearsal is now part of CI and must pass on the final branch head.
+- Unit tests: 112 passed.
+- GitHub Actions CI and SnapDeal checks passed on the latest branch head.
+- PostgreSQL 16 schema rehearsal passed on a fresh database and on a second consecutive application of `schema.sql`.
 
 ## Still required before production use
 
@@ -28,9 +29,10 @@ This document tracks the first hardening tranche. It is intentionally conservati
 3. Exercise complete chain and internal-wallet deal lifecycles, including concurrent requests, repeated callbacks, worker restarts, partial broadcasts, manual reconciliation, refunds, and withdrawal approval flows.
 4. Verify all financial ledger/account/platform balances against PostgreSQL and inspect unresolved deposits, withdrawals, payouts, and refunds before rollout.
 5. Provision a continuously running dedicated worker before relying on time-sensitive Telegram polling, TON monitoring, custody, or payouts. The existing Render web service is on the Free plan and runs best-effort background tasks in its web process; a keepalive workflow is not an uptime guarantee.
-6. Confirm the Render health check, environment variable names (never copy secret values into Git), backup/restore procedure, alerts, and rollback plan after merge.
-7. Obtain an independent review of custody, signing, TON transfer flows, dispute/refund policy, and operational/legal responsibilities before Mainnet.
-8. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` until the above gates are explicitly signed off.
+6. The Render web service currently lists an `ESCROW_MNEMONIC` environment-variable key. The API code path is designed not to initialize the signer, but remove signing material from the web service after confirming the dedicated worker has its own protected secret configuration. Environment-variable values were not read or copied.
+7. Confirm the Render health check, environment variable names (never copy secret values into Git), backup/restore procedure, alerts, and rollback plan after merge.
+8. Obtain an independent review of custody, signing, TON transfer flows, dispute/refund policy, and operational/legal responsibilities before Mainnet.
+9. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` until the above gates are explicitly signed off.
 
 ## Rollout boundary
 
