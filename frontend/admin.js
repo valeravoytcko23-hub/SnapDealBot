@@ -148,7 +148,7 @@
     });
     rows("refunds", rf.refunds, x =>
       '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
-      esc(x.status) + '</b><small>' + esc(x.refund_error || "") +
+      esc(x.status) + '</b><small>' + esc(x.payout_error || "") +
       '</small><small>TX: ' + esc(x.refund_tx || "—") +
       '</small></div></article>'
     );
