@@ -111,6 +111,26 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
             await worker.process_blockchain_events()
         mark.assert_not_awaited()
 
+    async def test_initial_inbox_scan_starts_at_oldest_transaction_and_pages_forward(self):
+        transactions = [
+            {"hash": "oldest-fixture-hash", "lt": "100", "success": True, "aborted": False},
+            {"hash": "next-fixture-hash", "lt": "200", "success": True, "aborted": False},
+        ]
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
+             patch.object(worker.ton_service, "_escrow_address", ESCROW), \\
+             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \\
+             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=transactions)) as fetch, \\
+             patch("app.worker.extract_escrow_transaction_candidate", return_value=None), \\
+             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock()), \\
+             patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
+            await worker.ingest_low_level_ton_transactions()
+
+        fetch.assert_awaited_once_with(limit=100, after_lt=0)
+        self.assertEqual(
+            [call.args[2] for call in checkpoint.await_args_list],
+            [100, 200],
+        )
+
     async def test_inbox_database_failure_prevents_transaction_cursor_advance(self):
         transaction = {"hash": "fixture-hash", "lt": "125", "success": True, "aborted": False}
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
