@@ -54,6 +54,39 @@ class AdminChainReconciliationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(raised.exception.status_code, 409)
         finalize.assert_not_awaited()
 
+    async def test_withdrawal_reconciliation_verifies_exact_recipient_payment(self):
+        withdrawal = {
+            "id": 42, "amount_ton": Decimal("1.25"),
+            "destination_wallet": "0:" + "5" * 64, "status": "manual_review",
+        }
+        with patch.object(main, "require_admin", return_value=77), \
+             patch.object(main.wallet_service, "get_withdrawal_for_reconciliation", new=AsyncMock(return_value=withdrawal)), \
+             patch.object(main.ton_service, "verify_ton_transfer_received", new=AsyncMock(return_value="withdrawal-rec")) as verify, \
+             patch.object(main.wallet_service, "mark_withdrawal_paid", new=AsyncMock(return_value={"status": "paid"})) as settle, \
+             patch.object(main, "write_admin_audit", new=AsyncMock()):
+            result = await main.api_admin_mark_withdrawal_paid(42, tg_user={"id": 77})
+
+        verify.assert_awaited_once()
+        self.assertEqual(verify.await_args.args[1], Decimal("1.25"))
+        self.assertEqual(verify.await_args.args[2], "SnapDeal withdrawal #42")
+        self.assertEqual(verify.await_args.kwargs["expected_sender"], main.ton_service.escrow_address)
+        settle.assert_awaited_once_with(42, 77, "withdrawal-rec")
+        self.assertEqual(result["receipt_tx"], "withdrawal-rec")
+
+    async def test_withdrawal_reconciliation_does_not_settle_without_receipt(self):
+        withdrawal = {
+            "id": 42, "amount_ton": Decimal("1.25"),
+            "destination_wallet": "0:" + "5" * 64, "status": "manual_review",
+        }
+        with patch.object(main, "require_admin", return_value=77), \
+             patch.object(main.wallet_service, "get_withdrawal_for_reconciliation", new=AsyncMock(return_value=withdrawal)), \
+             patch.object(main.ton_service, "verify_ton_transfer_received", new=AsyncMock(side_effect=RuntimeError("receipt missing"))), \
+             patch.object(main.wallet_service, "mark_withdrawal_paid", new=AsyncMock()) as settle:
+            with self.assertRaises(HTTPException) as raised:
+                await main.api_admin_mark_withdrawal_paid(42, tg_user={"id": 77})
+        self.assertEqual(raised.exception.status_code, 409)
+        settle.assert_not_awaited()
+
     async def test_refund_reconciliation_uses_chain_verified_receipt(self):
         deal = {
             "deal_code": "SD-REFUND1", "status": "refund_review",
