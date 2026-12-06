@@ -27,11 +27,27 @@ class FinancialConfigurationTests(unittest.TestCase):
                 WALLET_CUSTODY_ENABLED=True,
                 ESCROW_ADDRESS="EQ-test",
             )
+        with self.assertRaises(ValidationError):
+            Settings(
+                _env_file=None,
+                PAYOUT_AUTOMATION_ENABLED=True,
+                WALLET_CUSTODY_ENABLED=True,
+                ESCROW_ADDRESS="EQ-test",
+                FEE_WALLET="EQ-fee",
+            )
         Settings(
             _env_file=None,
+            TON_NETWORK="testnet",
             PAYOUT_AUTOMATION_ENABLED=True,
             WALLET_CUSTODY_ENABLED=True,
+            TESTNET_PAYOUT_REHEARSAL_ENABLED=True,
+            API_BACKGROUND_TASKS_ENABLED=False,
+            WORKER_BLOCKCHAIN_WATCHER_ENABLED=True,
+            WORKER_TELEGRAM_POLLING_ENABLED=True,
+            DATABASE_URL="postgresql://testnet-db",
+            TONAPI_KEY="testnet-key",
             ESCROW_ADDRESS="EQ-test",
+            ESCROW_MNEMONIC="testnet-only-mnemonic",
             FEE_WALLET="EQ-fee",
         )
 
