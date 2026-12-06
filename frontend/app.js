@@ -202,10 +202,10 @@ function recalcPrice() {
   }
   const pct = parseFloat(state.config?.commission_percent || "3");
   const gas = parseFloat(state.config?.gas_reserve_ton || "0.15");
-  const baseFee = Math.ceil(raw * pct * 100) / 10000;
+  const baseFee = Math.round(raw * pct * 10000) / 1000000;
   const vipDiscount = parseFloat(state.config?.vip_discount_percent || "0");
-  const fee = +(baseFee * (100 - vipDiscount) / 100).toFixed(4);
-  const total = +(raw + fee + gas).toFixed(4);
+  const fee = +(baseFee * (100 - vipDiscount) / 100).toFixed(6);
+  const total = +(raw + fee + gas).toFixed(6);
 
   document.getElementById("calc-seller").textContent = `${raw} TON`;
   document.getElementById("calc-fee").textContent = `${fee} TON`;
