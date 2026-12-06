@@ -19,9 +19,13 @@ class SimulatedTonService(TonService):
         self.calls.append(("nft", nft_address, destination_wallet))
         return "simulated-nft-tx"
 
-    async def get_nft_info(self, nft_input):
-        self.calls.append(("nft-owner-check", nft_input))
-        return {"owner_address": self.nft_owner}
+    async def verify_nft_transfer_received(
+        self, nft_address, destination_wallet, *, expected_previous_owner, **kwargs
+    ):
+        self.calls.append(("nft-receipt-check", nft_address, destination_wallet))
+        if destination_wallet != self.nft_owner:
+            raise RuntimeError("buyer ownership is not confirmed by NFT receipt")
+        return "simulated-nft-receipt"
 
     async def transfer_ton(self, destination_wallet, amount_ton, comment=""):
         self.calls.append(("ton", destination_wallet, amount_ton, comment))
@@ -83,7 +87,7 @@ class PayoutDryRunSimulationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             [call[0] for call in service.calls],
-            ["nft", "nft-owner-check", "ton", "confirm-ton", "ton", "confirm-ton"],
+            ["nft", "nft-receipt-check", "ton", "confirm-ton", "ton", "confirm-ton"],
         )
         self.assertEqual(
             [step for step, _ in persisted], ["nft", "seller", "fee"]
@@ -98,7 +102,7 @@ class PayoutDryRunSimulationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "buyer ownership is not confirmed"):
                 await service.execute_atomic_payout(sample_deal())
 
-        self.assertEqual([call[0] for call in service.calls], ["nft", "nft-owner-check"])
+        self.assertEqual([call[0] for call in service.calls], ["nft", "nft-receipt-check"])
 
     async def test_unconfirmed_seller_transfer_stops_before_fee_transfer(self):
         service = SimulatedTonService(fail_seller_confirmation=True)
@@ -109,7 +113,7 @@ class PayoutDryRunSimulationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             [call[0] for call in service.calls],
-            ["nft", "nft-owner-check", "ton", "confirm-ton"],
+            ["nft", "nft-receipt-check", "ton", "confirm-ton"],
         )
 
     async def test_missing_fee_wallet_fails_before_any_transfer(self):
@@ -133,7 +137,7 @@ class PayoutDryRunSimulationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, ("simulated-nft-tx", "simulated-payout-tx", "skipped"))
         self.assertEqual(
             [call[0] for call in service.calls],
-            ["nft", "nft-owner-check", "ton", "confirm-ton"],
+            ["nft", "nft-receipt-check", "ton", "confirm-ton"],
         )
 
 
