@@ -751,6 +751,18 @@ class Database:
                             "UPDATE users SET deals_completed=deals_completed+1 WHERE id=$1",
                             user_id,
                         )
+                await conn.execute(
+                    "INSERT INTO users(id) VALUES($1) ON CONFLICT(id) DO NOTHING",
+                    admin_id,
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(
+                           admin_user_id, action, target_type, target_id, details
+                       ) VALUES($1, 'chain_payout_reconcile', 'deal', $2,
+                                jsonb_build_object('reason', $3::text))""",
+                    admin_id, deal_code.upper(),
+                    f"NFT receipt={nft_receipt}; seller receipt={seller_receipt}; fee receipt={fee_receipt}",
+                )
                 return result
 
     async def reserve_wallet_deal_payment(self, deal_code: str, buyer_id: int) -> dict:
@@ -1100,18 +1112,32 @@ class Database:
         """Finalize a quarantined refund only after the caller verifies a recipient-side receipt."""
         assert self.pool is not None
         async with self.pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                UPDATE deals SET status='refunded', refund_receipt_tx=$2,
-                    payout_reviewed_by=$3, payout_error=NULL, updated_at=NOW()
-                WHERE deal_code=$1 AND status='refund_review'
-                  AND NULLIF(seller_wallet, '') IS NOT NULL
-                  AND NULLIF(nft_address, '') IS NOT NULL
-                RETURNING *;
-                """,
-                deal_code.upper(), receipt_hash, admin_id,
-            )
-            return dict(row) if row else None
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    UPDATE deals SET status='refunded', refund_receipt_tx=$2,
+                        payout_reviewed_by=$3, payout_error=NULL, updated_at=NOW()
+                    WHERE deal_code=$1 AND status='refund_review'
+                      AND NULLIF(seller_wallet, '') IS NOT NULL
+                      AND NULLIF(nft_address, '') IS NOT NULL
+                    RETURNING *;
+                    """,
+                    deal_code.upper(), receipt_hash, admin_id,
+                )
+                if not row:
+                    return None
+                await conn.execute(
+                    "INSERT INTO users(id) VALUES($1) ON CONFLICT(id) DO NOTHING",
+                    admin_id,
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(
+                           admin_user_id, action, target_type, target_id, details
+                       ) VALUES($1, 'nft_refund_reconcile', 'deal', $2,
+                                jsonb_build_object('reason', $3::text))""",
+                    admin_id, deal_code.upper(), "verified recipient receipt: " + receipt_hash,
+                )
+                return dict(row)
 
     async def cancel_deal_by_user(self, deal_code: str, user_id: int) -> dict:
         assert self.pool is not None
