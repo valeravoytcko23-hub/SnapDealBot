@@ -118,12 +118,13 @@
         controls += action("Отклонить", "reject-withdrawal", x.id, "danger");
       }
       if (["approved", "manual_review"].includes(x.status)) {
-        controls += action("Сверить TX", "mark-withdrawal-paid", x.id);
+        controls += action("Проверить TON receipt", "mark-withdrawal-paid", x.id);
       }
       return '<article class="item"><div><b>Вывод #' + esc(x.id) + ' · ' +
         money(x.amount_ton) + '</b><small>' + esc(x.destination_wallet) +
         '</small><small>Статус: ' + esc(x.status) + ' · Создан: ' +
-        esc(x.created_at || "—") + '</small><small>' + esc(x.review_note || "") +
+        esc(x.created_at || "—") + '</small><small>TX отправки: ' + esc(x.payout_tx || "—") +
+        ' · receipt: ' + esc(x.payout_receipt_tx || "—") + '</small><small>' + esc(x.review_note || "") +
         '</small></div><div class="item-side"><span class="status-pill">' +
         esc(x.status) + '</span><div class="item-actions">' + controls +
         '</div></div></article>';
@@ -259,11 +260,9 @@
         "/api/admin/withdrawals/" + encodeURIComponent(id) + (approve ? "/approve" : "/reject"),
         { note: note.trim() }, approve ? "Заявка одобрена" : "Заявка отклонена", "finance");
     } else if (actionName === "mark-withdrawal-paid") {
-      const tx = window.prompt("Вставьте подтверждённый hash транзакции TON:");
-      if (!tx || tx.trim().length < 16) return toast("Hash транзакции должен содержать не менее 16 символов");
       await runAction(button, actionName + id,
         "/api/admin/withdrawals/" + encodeURIComponent(id) + "/paid",
-        { tx_hash: tx.trim() }, "TX передан на сверку", "finance");
+        null, "Получение TON подтверждено в сети", "finance");
     } else if (actionName === "confirm-wallet-payout") {
       await runAction(button, actionName + id,
         "/api/admin/payouts/" + encodeURIComponent(id) + "/confirm-nft-sent",
