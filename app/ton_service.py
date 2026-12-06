@@ -503,6 +503,57 @@ class TonService:
             f"TON transfer to {destination} was not confirmed with exact amount/comment and resolved trace"
         )
 
+    async def verify_nft_transfer_received(
+        self,
+        nft_address: str,
+        destination_wallet: str,
+        *,
+        expected_previous_owner: str,
+        attempts: int = 8,
+        poll_seconds: float = 3,
+    ) -> str:
+        """Require a finalized TEP-62 ownership notification and the resulting current owner."""
+        nft = normalize_ton_address(nft_address)
+        destination = normalize_ton_address(destination_wallet)
+        previous_owner = normalize_ton_address(expected_previous_owner)
+        total_attempts = max(1, min(int(attempts), 20))
+        for attempt in range(total_attempts):
+            transactions = await self.fetch_account_transactions(destination, limit=100)
+            for transaction in transactions:
+                candidate = extract_nft_ownership_notification_candidate(transaction, destination)
+                if not candidate:
+                    continue
+                try:
+                    candidate_nft = normalize_ton_address(str(candidate.get("nft_item_address") or ""))
+                    candidate_previous = normalize_ton_address(str(candidate.get("previous_owner") or ""))
+                    candidate_recipient = normalize_ton_address(str(candidate.get("recipient") or ""))
+                except ValueError:
+                    continue
+                if not addresses_equal(candidate_nft, nft):
+                    continue
+                if not addresses_equal(candidate_previous, previous_owner):
+                    continue
+                if not addresses_equal(candidate_recipient, destination):
+                    continue
+                receipt_hash = normalize_ton_hash(candidate.get("transaction_hash"))
+                if not receipt_hash:
+                    continue
+                trace = await self.fetch_trace(receipt_hash)
+                finalized, reason = validate_finalized_trace(trace)
+                if not finalized:
+                    logger.info("NFT receipt %s is not finalized: %s", receipt_hash, reason)
+                    continue
+                info = await self.get_nft_info(nft)
+                if not addresses_equal(info.get("owner_address"), destination):
+                    continue
+                return receipt_hash
+            if attempt + 1 < total_attempts:
+                await asyncio.sleep(max(0.25, min(float(poll_seconds), 10)))
+        raise RuntimeError(
+            f"NFT transfer to {destination} lacks a finalized ownership notification "
+            f"from {previous_owner} for item {nft}"
+        )
+
     async def is_nft_owned_by_escrow(self, nft_address: str) -> bool:
         try:
             info = await self.get_nft_info(nft_address)
@@ -546,12 +597,11 @@ class TonService:
         )
         if on_step:
             await on_step("nft", nft_tx)
-        await asyncio.sleep(4)
-        nft_info = await self.get_nft_info(deal["nft_address"])
-        if not addresses_equal(nft_info.get("owner_address"), deal["buyer_wallet"]):
-            raise RuntimeError(
-                "NFT transfer was submitted but buyer ownership is not confirmed; seller payment is paused"
-            )
+        await self.verify_nft_transfer_received(
+            deal["nft_address"],
+            deal["buyer_wallet"],
+            expected_previous_owner=self.escrow_address,
+        )
 
         seller_amount = Decimal(str(deal["price_ton"]))
         ton_tx = await self.transfer_ton(
