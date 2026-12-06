@@ -65,3 +65,7 @@ For each run, retain:
 The rehearsal passes only when the happy path completes with exact values and recipient-side evidence, every negative case leaves the deal in the expected safe state, duplicate delivery is idempotent, and worker restart never causes an ambiguous transfer to be retried automatically.
 
 A successful mocked/unit test suite is not a substitute for this live Testnet rehearsal. A Testnet pass is not a Mainnet security review. Keep PR #5 Draft and keep Mainnet custody/payout automation disabled until the Testnet evidence, disposable-PostgreSQL migration rehearsal, Render worker provisioning, independent security review, and operational sign-off are complete.
+
+## NFT recipient receipt gate
+
+For each NFT payout/refund scenario, inspect the recipient account transaction history and confirm the TEP-62 ownership notification identifies the exact NFT item, expected escrow previous owner, and intended recipient. Confirm the receipt trace is finalized and the current NFT owner matches the recipient. A successful escrow broadcast or current-owner-only response is insufficient. Also verify that the admin reconciliation endpoint ignores client-supplied hashes and performs this chain verification itself. Exercise missing notification, wrong NFT item, wrong previous owner, wrong recipient, unfinalized trace, and provider outage; every negative case must remain quarantined without resending or settling.
