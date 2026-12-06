@@ -38,8 +38,10 @@ class WorkerRuntimeSafetyTests(unittest.TestCase):
         init_wallet.assert_called_once_with()
         init_client.assert_not_called()
 
-    def test_worker_telegram_polling_defaults_off_until_api_cutover(self):
+    def test_background_consumer_switches_are_safe_until_staged_cutover(self):
         settings = Settings(_env_file=None)
+        self.assertTrue(settings.API_BACKGROUND_TASKS_ENABLED)
+        self.assertFalse(settings.WORKER_BLOCKCHAIN_WATCHER_ENABLED)
         self.assertFalse(settings.WORKER_TELEGRAM_POLLING_ENABLED)
 
     def test_worker_polling_requires_explicit_flag(self):
