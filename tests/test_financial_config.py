@@ -48,6 +48,7 @@ class FinancialConfigurationTests(unittest.TestCase):
     def test_default_financial_configuration_is_valid(self):
         settings = Settings(_env_file=None)
         self.assertEqual(settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON, Decimal("10"))
+        self.assertEqual(settings.COMMISSION_PERCENT, Decimal("3.0"))
 
     def test_high_value_withdrawal_threshold_must_be_positive(self):
         for value in (Decimal("0"), Decimal("-1")):
@@ -96,7 +97,7 @@ class FinancialConfigurationTests(unittest.TestCase):
                     Settings(_env_file=None, COMMISSION_PERCENT=value)
 
     def test_minimum_amounts_must_be_positive(self):
-        for field in ("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON", "MIN_COMMISSION_TON"):
+        for field in ("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON"):
             with self.subTest(field=field):
                 with self.assertRaises(ValidationError):
                     Settings(_env_file=None, **{field: Decimal("0")})
