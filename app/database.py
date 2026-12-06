@@ -303,9 +303,29 @@ class Database:
                    FROM deal_reviews WHERE reviewee_id=$1""",
                 user_id,
             )
+            reviews = await conn.fetch(
+                """SELECT r.deal_code,r.rating,r.comment,r.created_at,
+                          COALESCE(NULLIF(u.username,''),NULLIF(u.first_name,''),'Пользователь') AS reviewer_name
+                   FROM deal_reviews r
+                   JOIN users u ON u.id=r.reviewer_id
+                   WHERE r.reviewee_id=$1
+                   ORDER BY r.created_at DESC,r.id DESC
+                   LIMIT 10""",
+                user_id,
+            )
             return {
                 "review_count": row["review_count"],
                 "average_rating": str(row["average_rating"]) if row["average_rating"] is not None else None,
+                "reviews": [
+                    {
+                        "deal_code": item["deal_code"],
+                        "rating": item["rating"],
+                        "comment": item["comment"],
+                        "created_at": item["created_at"].isoformat(),
+                        "reviewer_name": item["reviewer_name"],
+                    }
+                    for item in reviews
+                ],
             }
 
     async def get_deal(self, deal_code: str) -> dict | None:
