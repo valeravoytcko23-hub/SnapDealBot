@@ -53,6 +53,21 @@ CREATE INDEX IF NOT EXISTS idx_deals_seller ON deals(seller_id);
 CREATE INDEX IF NOT EXISTS idx_deals_buyer ON deals(buyer_id);
 CREATE INDEX IF NOT EXISTS idx_deals_nft ON deals(nft_address);
 
+-- One counterparty review per participant per completed deal.
+CREATE TABLE IF NOT EXISTS deal_reviews (
+    id BIGSERIAL PRIMARY KEY,
+    deal_code VARCHAR(16) NOT NULL REFERENCES deals(deal_code) ON DELETE CASCADE,
+    reviewer_id BIGINT NOT NULL REFERENCES users(id),
+    reviewee_id BIGINT NOT NULL REFERENCES users(id),
+    rating SMALLINT NOT NULL CHECK (rating BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '' CHECK (char_length(comment) <= 1000),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT deal_reviews_no_self_review CHECK (reviewer_id <> reviewee_id),
+    CONSTRAINT deal_reviews_one_per_reviewer UNIQUE (deal_code, reviewer_id)
+);
+CREATE INDEX IF NOT EXISTS idx_deal_reviews_reviewee_time
+    ON deal_reviews(reviewee_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS transactions_log (
     id SERIAL PRIMARY KEY,
     tx_hash TEXT UNIQUE NOT NULL,
