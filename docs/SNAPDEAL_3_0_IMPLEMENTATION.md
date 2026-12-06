@@ -1,6 +1,6 @@
 # SnapDeal 3.0 — implementation and release gates
 
-This document tracks the first hardening tranche. It is intentionally conservative: a green CI run does not authorize Mainnet custody, signing, or automatic payouts.
+This document tracks the SnapDeal 3.0 reliability and product-improvement tranche. It is intentionally conservative: a green CI run does not authorize Mainnet custody, signing, or automatic payouts.
 
 ## Implemented on the isolated phase-1 branch
 
@@ -20,13 +20,13 @@ This document tracks the first hardening tranche. It is intentionally conservati
 
 - Python compilation and Pyflakes.
 - JavaScript syntax checks for the Mini App and admin panel.
-- Unit tests: 112 passed.
+- Unit tests: 117 passed.
 - GitHub Actions CI and SnapDeal checks passed on the latest branch head.
 - PostgreSQL 16 schema rehearsal passed on a fresh database and on a second consecutive application of `schema.sql`.
 
 ## Still required before production use
 
-1. Run the new PostgreSQL CI job successfully on the final branch head; rehearse the schema against a disposable copy of the actual database version/data shape before production rollout.
+1. PostgreSQL 16 schema CI has passed on the current branch head; still rehearse the schema against a disposable copy of the actual production database version and data shape before rollout.
 2. Run live Testnet integration tests with two independent wallets, real TONAPI transaction and trace payloads, NFT ownership changes, provider delays/errors, and pagination boundaries.
 3. Exercise complete chain and internal-wallet deal lifecycles, including concurrent requests, repeated callbacks, worker restarts, partial broadcasts, manual reconciliation, refunds, and withdrawal approval flows.
 4. Verify all financial ledger/account/platform balances against PostgreSQL and inspect unresolved deposits, withdrawals, payouts, and refunds before rollout.
