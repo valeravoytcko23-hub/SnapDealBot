@@ -30,23 +30,67 @@ logging.basicConfig(
 logger = logging.getLogger("snapdeal.main")
 
 
+# A PostgreSQL session lock prevents overlapping Render instances during deploys
+# from polling Telegram with the same bot token at the same time.
+TELEGRAM_POLLING_ADVISORY_LOCK_ID = 0x534E4150444C4C52
+
+
+async def try_acquire_telegram_polling_lock(pool):
+    """Return a connection holding the poller lock, or None when another instance owns it."""
+    connection = await pool.acquire()
+    try:
+        acquired = await connection.fetchval(
+            "SELECT pg_try_advisory_lock($1)", TELEGRAM_POLLING_ADVISORY_LOCK_ID
+        )
+        if not acquired:
+            await pool.release(connection)
+            return None
+        return connection
+    except Exception:
+        await pool.release(connection)
+        raise
+
+
+async def release_telegram_polling_lock(pool, connection) -> None:
+    """Release the session lock before returning its connection to the pool."""
+    try:
+        await connection.fetchval(
+            "SELECT pg_advisory_unlock($1)", TELEGRAM_POLLING_ADVISORY_LOCK_ID
+        )
+    finally:
+        await pool.release(connection)
+
+
 async def telegram_polling_supervisor(stop_event: asyncio.Event) -> None:
-    """Restart Telegram polling after transient failures without dropping queued updates."""
+    """Run one Telegram poller across overlapping API instances and retry transient failures."""
     while not stop_event.is_set():
+        lock_connection = None
+        retry_delay = 5
         try:
-            await bot.delete_webhook(drop_pending_updates=False)
-            await dp.start_polling(
-                bot, handle_signals=False, close_bot_session=False
-            )
-            if not stop_event.is_set():
-                logger.warning("Telegram polling stopped; retrying shortly")
+            lock_connection = await try_acquire_telegram_polling_lock(db.pool)
+            if lock_connection is None:
+                logger.info("Telegram polling is owned by another API instance; waiting")
+            else:
+                retry_delay = 10
+                await bot.delete_webhook(drop_pending_updates=False)
+                await dp.start_polling(
+                    bot, handle_signals=False, close_bot_session=False
+                )
+                if not stop_event.is_set():
+                    logger.warning("Telegram polling stopped; retrying shortly")
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Telegram polling failed; retrying shortly")
+        finally:
+            if lock_connection is not None:
+                try:
+                    await release_telegram_polling_lock(db.pool, lock_connection)
+                except Exception:
+                    logger.exception("Unable to release Telegram polling lock cleanly")
         if not stop_event.is_set():
             try:
-                await asyncio.wait_for(stop_event.wait(), timeout=10)
+                await asyncio.wait_for(stop_event.wait(), timeout=retry_delay)
             except asyncio.TimeoutError:
                 pass
 
