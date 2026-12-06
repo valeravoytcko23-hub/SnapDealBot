@@ -158,13 +158,9 @@ class Database:
                 "platinum": settings.VIP_PLATINUM_DISCOUNT_PERCENT,
             }.get(vip_tier, Decimal("0"))
             if vip_discount > 0:
-                discounted_fee = (amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")).quantize(
-                    Decimal("0.0001"), rounding=ROUND_UP
-                )
-                if amounts["price_ton"] <= settings.LARGE_DEAL_COMMISSION_THRESHOLD_TON:
-                    amounts["fee_ton"] = max(discounted_fee, settings.MIN_COMMISSION_TON)
-                else:
-                    amounts["fee_ton"] = discounted_fee
+                amounts["fee_ton"] = (
+                    amounts["fee_ton"] * (Decimal("100") - vip_discount) / Decimal("100")
+                ).quantize(Decimal("0.0001"), rounding=ROUND_UP)
                 amounts["total_buyer_ton"] = (
                     amounts["price_ton"] + amounts["fee_ton"] + amounts["gas_reserve_ton"]
                 ).quantize(Decimal("0.0001"))
