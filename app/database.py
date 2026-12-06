@@ -728,12 +728,6 @@ class Database:
                         nft_payout_receipt_tx=$2,
                         ton_payout_receipt_tx=$3,
                         fee_payout_receipt_tx=$4,
-                        nft_payout_tx=COALESCE(NULLIF(nft_payout_tx, ''), $2),
-                        ton_payout_tx=COALESCE(NULLIF(ton_payout_tx, ''), $3),
-                        fee_payout_tx=CASE
-                            WHEN fee_ton=0 THEN 'skipped'
-                            ELSE COALESCE(NULLIF(fee_payout_tx, ''), $4)
-                        END,
                         status='completed', payout_state='completed',
                         payout_error=NULL, payout_reviewed_by=$5, updated_at=NOW()
                     WHERE deal_code=$1 AND status='paid' AND payment_source='chain'
@@ -982,15 +976,15 @@ class Database:
                 "updated_at":r["updated_at"].isoformat()
             } for r in rows]
 
-    async def admin_confirm_wallet_nft_sent(self, deal_code: str, tx_hash: str, admin_id: int) -> None:
+    async def admin_confirm_wallet_nft_sent(self, deal_code: str, receipt_hash: str, admin_id: int) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE deals SET nft_payout_tx=COALESCE(NULLIF(nft_payout_tx, ''), $2),nft_payout_receipt_tx=$2,payout_state='nft_sent',
+                """UPDATE deals SET nft_payout_receipt_tx=$2,payout_state='nft_sent',
                    payout_reviewed_by=$3,payout_error=NULL,updated_at=NOW()
                    WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
                      AND payout_state IN ('nft_sending','manual_review')
-                   RETURNING deal_code""", deal_code.upper(), tx_hash, admin_id
+                   RETURNING deal_code""", deal_code.upper(), receipt_hash, admin_id
             )
             if not row:
                 raise ValueError("Сделка не найдена или не ожидает ручной сверки")
