@@ -100,5 +100,34 @@ class ChainPayoutSafetyTests(unittest.TestCase):
         asyncio.run(run())
 
 
+    def test_stale_internal_wallet_payout_is_quarantined_not_retried(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+            await db.mark_stale_wallet_payouts_for_review(stale_minutes=5)
+            query, args = conn.queries[0]
+            self.assertIn("SET payout_state='manual_review'", query)
+            self.assertIn("payment_source='wallet'", query)
+            self.assertIn("payout_state='nft_sending'", query)
+            self.assertNotIn("SET payout_state='pending'", query)
+            self.assertEqual(args, (5,))
+        asyncio.run(run())
+
+    def test_stale_nft_refund_is_quarantined_not_requeued(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+            await db.mark_stale_nft_refunds_for_review(stale_minutes=5)
+            query, args = conn.queries[0]
+            self.assertIn("SET status='refund_review'", query)
+            self.assertIn("status='refund_processing'", query)
+            self.assertIn("refund_tx", query)
+            self.assertNotIn("SET status='refund_requested'", query)
+            self.assertEqual(args, (5,))
+        asyncio.run(run())
+
+
 if __name__ == "__main__":
     unittest.main()
