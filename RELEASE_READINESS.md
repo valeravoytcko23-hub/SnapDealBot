@@ -146,3 +146,10 @@ Corrected on the PR branch:
 The latest PR head is `65e49f59e5f2e97044a9e8a0743e72a14de5c7b3`. SnapDeal checks passed, including all 196 unit tests and Pyflakes. The latest pull-request CI has passed Python compilation, Pyflakes, frontend syntax, payout dry-run simulations, unit tests, and PostgreSQL schema/hash-repair steps.
 
 This remains a code-level verification only. The following are still required before merging the draft PR: project-specific read-only Testnet evidence, independent security review, and operational sign-off. No wallet, database, Render, deployment, or chain action was performed.
+
+
+### Address-free live TON Testnet API smoke (2026-12-07)
+
+Added `scripts/ton_testnet_public_smoke.py` and the `ton-testnet-readonly-smoke` GitHub Actions job. It makes a single read-only GET to the official TONAPI Testnet endpoint using the public sample account from TON's documentation, then validates the live low-level transaction response shape consumed by the application decoder. No project addresses, API key, database, wallet, signer, or secret is needed; no transaction can be sent by this script.
+
+This removes the project-address dependency for the **API-format compatibility check**. It does not replace project-specific Testnet E2E evidence: escrow/payment matching, seller/buyer/NFT ownership, recipient payout receipts, and worker restart recovery remain unverified until real public project Testnet addresses and a disposable database are available.
