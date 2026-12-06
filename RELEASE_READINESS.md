@@ -67,3 +67,7 @@ These are incremental application-level safeguards, not a substitute for live Te
 - The matching transaction trace must contain successful, non-aborted transactions. Internal messages are considered resolved only when a child transaction carries the corresponding inbound message hash; bounced or unmatched internal messages keep the trace pending.
 - A timeout or unresolved trace leaves the deal in manual review with already-submitted transaction hashes retained. No automatic resend is attempted.
 - Real Testnet fixtures must confirm the TONAPI field mapping and trace-child hash representation before enabling automated custody.
+
+## NFT receipt gate (additional release blocker)
+
+Before any production custody review, prove on Testnet that all NFT payout and refund paths require a recipient-side TEP-62 ownership notification, exact item/previous-owner/recipient matching, a finalized trace, and current-owner confirmation. Manual admin recovery must discover and verify evidence independently rather than trusting a supplied hash. Missing or ambiguous evidence must remain in manual review. Automated payouts and Mainnet custody remain disabled until supervised Testnet E2E and independent security review are complete.
