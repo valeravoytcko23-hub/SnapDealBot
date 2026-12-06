@@ -21,10 +21,7 @@ services:
       # Keep Testnet until the separate Mainnet release checklist is approved.
       - key: TON_NETWORK
         value: testnet
-      # Single-process free-tier mode: the web process also runs the worker loop.
-      # Keep the mnemonic private in Render environment settings; never commit it.
-      - key: ESCROW_MNEMONIC
-        sync: false
+      # Public escrow address only. Signing mnemonic is deliberately absent.
       - key: ESCROW_ADDRESS
         sync: false
       - key: FEE_WALLET
