@@ -77,3 +77,55 @@ Before any production custody review, prove on Testnet that all NFT payout and r
 Finance-admin reconciliation for quarantined chain payouts and NFT refunds is implemented. The endpoints independently discover recipient-side receipts and require complete verification before settlement; no endpoint accepts an operator-supplied hash as proof. Recipient receipt hashes are stored separately from sender submission hashes. Remaining release blockers are supervised independent-wallet Testnet E2E (including restarts, partial failures, duplicate/replay and provider outages), dedicated always-on signing worker operations, and independent security review. Mainnet custody and automated payouts stay disabled.
 - Manual withdrawal recovery also verifies recipient-side TON evidence (exact amount, destination, escrow sender, operation comment, finalized trace); sender and recipient hashes are retained separately. High-value withdrawals still require two distinct admins.
 - A read-only Testnet preflight script is available at `scripts/testnet_readonly_preflight.py`. It validates Testnet TONAPI account reachability, optional seller/buyer/NFT ownership, and PostgreSQL schema presence without signing or writing; it rejects an API environment containing `ESCROW_MNEMONIC` or enabled payout flags. A pass is infrastructure readiness only, not approval for a payout rehearsal.
+
+
+## PR #15 — safe verification update (2026-12-06)
+
+### Automated verification on branch head
+
+The latest PR head `fb7acda74e38890a236c2c2f380b1165d899cc51` passed:
+
+- GitHub Actions CI (push and pull-request runs): Python compilation, Pyflakes across `app`, `scripts`, and `tests`; frontend JavaScript syntax; payout dry-run simulations; unit tests; PostgreSQL schema bootstrap; and repeat-application/hash-repair checks.
+- SnapDeal checks: **196 unit tests passed**, Pyflakes, and frontend JavaScript syntax.
+- PostgreSQL 16 CI: fresh schema bootstrap passed; seeded historical case-folded Base64 TON transaction hashes were repaired to their exact case; the second schema application passed.
+
+Run records:
+- CI push: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694613413
+- CI pull request: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694617847
+- SnapDeal checks: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694617942
+
+### Additional deterministic fault-injection coverage
+
+Added `tests/test_pr15_fault_injection.py` to exercise:
+
+- duplicate processed events do not reapply NFT actions;
+- in-progress events do not advance their checkpoint;
+- a PostgreSQL failure while persisting a low-level transaction prevents cursor advancement;
+- TONAPI low-level native transfer fixtures reject failed, aborted, bounced, external, and wrong-recipient messages;
+- TEP-62 ownership-notification fixtures require the expected opcode and previous owner;
+- traces with failed transactions, bounced messages, or unresolved internal messages remain unfinalized;
+- high-value withdrawal approval requires two distinct administrators; replaying the first administrator's approval does not count twice.
+
+All tests use in-memory fakes or inert JSON fixtures. They do not load a signer, contact a wallet, broadcast a message, or mutate a live database.
+
+### TONAPI format review and boundary
+
+The decoder fixture follows TONAPI's documented low-level transaction/message representation (`type`, `raw`, `in_msg`, `msg_data` text payload). TONAPI's own Events documentation warns that high-level event/action structures can change and should not be used as the source of business logic; the PR's settlement path therefore relies on low-level transaction evidence and finalized traces instead.
+
+References:
+- https://docs.tonconsole.com/tonapi/rest-api/blockchain
+- https://docs.tonapi.io/tonapi/rest-api/events
+- https://docs.tonapi.io/academy/transaction-tracking
+
+**Not yet verified:** no live read-only request was made against the project's configured TON Testnet escrow, seller, buyer, or NFT addresses during this pass. The fixture tests validate documented payload shapes, not a captured SnapDeal Testnet transaction. The read-only preflight still needs to be run with explicitly supplied public Testnet addresses and the isolated API environment. No secret values were read to perform this review.
+
+### Release blockers remain unchanged
+
+1. Capture real Testnet low-level transaction, TEP-62 ownership notification, and trace payloads for the project's own independent wallets; verify field mapping and pagination boundaries.
+2. Complete supervised two-wallet Testnet lifecycle and negative cases: duplicate delivery, provider outage, worker restart, partial send, delayed/unresolved receipt, manual recovery, and no-resend behavior.
+3. Rehearse migrations against a disposable copy matching the production PostgreSQL version and data shape; verify ledger reconciliation.
+4. Confirm the API runtime has no signing mnemonic configured. Render currently lists an `ESCROW_MNEMONIC` variable name; its value was not read, so whether it is populated is unverified.
+5. Provision and independently validate an always-on isolated worker only after separate approval and budget; this task did not create paid infrastructure.
+6. Obtain independent security and operational review before any custody or Mainnet decision.
+
+Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false`. This verification does not authorize a merge, deployment, signing, or transfer.
