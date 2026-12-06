@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from app.ton_service import TonService
+from app.ton_service import TonService, normalize_ton_address
 
 
 class NftReceiptVerificationTests(unittest.IsolatedAsyncioTestCase):
@@ -16,7 +16,7 @@ class NftReceiptVerificationTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "fetch_account_transactions", new=AsyncMock(return_value=[transaction])) as fetch, patch.object(service, "fetch_trace", new=AsyncMock(return_value={"transaction": {}})) as trace, patch.object(service, "get_nft_info", new=AsyncMock(return_value={"owner_address": recipient})) as owner, patch("app.ton_service.extract_nft_ownership_notification_candidate", return_value=candidate), patch("app.ton_service.validate_finalized_trace", return_value=(True, "finalized")), patch("app.ton_service.addresses_equal", return_value=True):
             result = await service.verify_nft_transfer_received(nft, recipient, expected_previous_owner=previous_owner, attempts=1)
         self.assertEqual(result, tx_hash)
-        fetch.assert_awaited_once_with(recipient, limit=100)
+        fetch.assert_awaited_once_with(normalize_ton_address(recipient), limit=100)
         trace.assert_awaited_once_with(tx_hash)
         owner.assert_awaited_once_with(nft)
 
