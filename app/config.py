@@ -1,4 +1,4 @@
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, ROUND_HALF_UP
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -140,15 +140,15 @@ class Settings(BaseSettings):
         return "https://tonviewer.com"
 
     def calculate_deal_amounts(self, price_ton: Decimal) -> dict[str, Decimal]:
-        price = Decimal(str(price_ton)).quantize(Decimal("0.0001"))
+        price = Decimal(str(price_ton)).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
         if price <= 0:
             raise ValueError("Deal price must be positive")
 
         fee = (price * self.COMMISSION_PERCENT / Decimal("100")).quantize(
-            Decimal("0.0001"), rounding=ROUND_UP
+            Decimal("0.000001"), rounding=ROUND_HALF_UP
         )
         gas = self.GAS_RESERVE_TON
-        total_buyer = (price + fee + gas).quantize(Decimal("0.0001"))
+        total_buyer = (price + fee + gas).quantize(Decimal("0.000001"), rounding=ROUND_HALF_UP)
         return {
             "price_ton": price,
             "fee_ton": fee,
