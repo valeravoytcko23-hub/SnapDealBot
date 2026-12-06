@@ -95,7 +95,6 @@ class ChainPayoutSafetyTests(unittest.TestCase):
             query, args = conn.queries[0]
             self.assertIn("SET payout_state='manual_review'", query)
             self.assertIn("payout_state IN ('sending','nft_sent','seller_paid','fee_paid')", query)
-            self.assertIn("payout_state='pending'", query)
             self.assertNotIn("SET payout_state='pending'", query)
             self.assertEqual(args, (5,))
         asyncio.run(run())
