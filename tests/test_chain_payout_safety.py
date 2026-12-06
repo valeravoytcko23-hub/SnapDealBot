@@ -115,6 +115,15 @@ class ChainPayoutSafetyTests(unittest.TestCase):
                 "SD-ABC123", "nft-rec", "seller-rec", "fee-rec", 77
             )
             self.assertEqual(result["status"], "completed")
+            reconciliation_update = next(
+                query for query, _ in conn.queries if "UPDATE deals SET" in query
+            )
+            self.assertIn("nft_payout_receipt_tx=$2", reconciliation_update)
+            self.assertIn("ton_payout_receipt_tx=$3", reconciliation_update)
+            self.assertIn("fee_payout_receipt_tx=$4", reconciliation_update)
+            self.assertNotIn("nft_payout_tx=", reconciliation_update)
+            self.assertNotIn("ton_payout_tx=", reconciliation_update)
+            self.assertNotIn("fee_payout_tx=", reconciliation_update)
             audit_queries = [query for query, _ in conn.queries if "INSERT INTO admin_audit_log" in query]
             self.assertEqual(len(audit_queries), 1)
             self.assertTrue(any("UPDATE users SET deals_completed" in query for query, _ in conn.queries))
@@ -215,7 +224,7 @@ class ChainPayoutSafetyTests(unittest.TestCase):
             db.pool = FakePool(conn)
             await db.admin_confirm_wallet_nft_sent("SD-WALLET1", "recipient-receipt", 77)
             query, args = conn.queries[0]
-            self.assertIn("nft_payout_tx=COALESCE(NULLIF(nft_payout_tx, ''), $2)", query)
+            self.assertNotIn("nft_payout_tx=", query)
             self.assertIn("nft_payout_receipt_tx=$2", query)
             self.assertEqual(args, ("SD-WALLET1", "recipient-receipt", 77))
         asyncio.run(run())
