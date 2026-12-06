@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from app import worker_main
@@ -45,7 +46,7 @@ class WorkerRuntimeSafetyTests(unittest.TestCase):
         self.assertFalse(settings.WORKER_TELEGRAM_POLLING_ENABLED)
 
     def test_worker_polling_requires_explicit_flag(self):
-        source = open(worker_main.__file__, encoding="utf-8").read()
+        source = Path(worker_main.__file__).read_text(encoding="utf-8")
         self.assertIn("if bot and settings.WORKER_TELEGRAM_POLLING_ENABLED:", source)
 
 
