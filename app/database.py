@@ -8,6 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import asyncpg
 from tonutils.utils import Address
 from app.config import settings
+from app.ton_service import normalize_ton_hash
 
 
 class Database:
@@ -1014,7 +1015,7 @@ class Database:
     ) -> bool:
         """Persist raw chain evidence once; never apply financial effects here."""
         assert self.pool is not None
-        tx_hash = str(transaction["hash"]).lower()
+        tx_hash = normalize_ton_hash(transaction["hash"])
         tx_lt = int(transaction["lt"])
         async with self.pool.acquire() as conn:
             result = await conn.execute(
@@ -1048,7 +1049,7 @@ class Database:
                     trace_review_reason=$7
                 WHERE network=$1 AND account=$2 AND transaction_hash=$3
                 """,
-                network.lower(), account, transaction_hash.lower(),
+                network.lower(), account, normalize_ton_hash(transaction_hash),
                 json.dumps(trace, default=str), json.dumps(finality, default=str),
                 bool(is_finalized), reason,
             )
@@ -1068,7 +1069,7 @@ class Database:
                     nft_owner_review_reason=$6
                 WHERE network=$1 AND account=$2 AND transaction_hash=$3
                 """,
-                network.lower(), account, transaction_hash.lower(),
+                network.lower(), account, normalize_ton_hash(transaction_hash),
                 current_owner, bool(verified), reason,
             )
 
@@ -1106,7 +1107,7 @@ class Database:
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     FOR UPDATE
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                 )
                 if not row or not row["decoded_candidate"]:
                     return None
@@ -1199,11 +1200,11 @@ class Database:
                         deal_match_reason=$6
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                     deal_code, status, reason,
                 )
                 return {
-                    "transaction_hash": transaction_hash.lower(),
+                    "transaction_hash": normalize_ton_hash(transaction_hash),
                     "matched_deal_code": deal_code,
                     "deal_match_status": status,
                     "deal_match_reason": reason,
@@ -1218,7 +1219,7 @@ class Database:
                 FROM ton_transaction_inbox
                 WHERE network=$1 AND account=$2 AND transaction_hash=$3
                 """,
-                network.lower(), account, transaction_hash.lower(),
+                network.lower(), account, normalize_ton_hash(transaction_hash),
             )
             if not row:
                 return None
@@ -1239,7 +1240,7 @@ class Database:
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     FOR UPDATE
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                 )
                 if not evidence or evidence["trace_is_finalized"] is not True:
                     return None
@@ -1257,7 +1258,7 @@ class Database:
                 if not deal:
                     return None
                 deal = dict(deal)
-                tx_hash = str(evidence["transaction_hash"]).lower()
+                tx_hash = normalize_ton_hash(evidence["transaction_hash"])
                 if await conn.fetchval("SELECT 1 FROM transactions_log WHERE tx_hash=$1", tx_hash):
                     return None
 
@@ -1425,7 +1426,7 @@ class Database:
                     SELECT 1 FROM ton_transaction_inbox
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                 )
                 if not exists:
                     raise RuntimeError("Cannot advance TON transaction cursor before persisting evidence")
@@ -1442,7 +1443,7 @@ class Database:
                         END,
                         updated_at=NOW()
                     """,
-                    network.lower(), account, int(transaction_lt), transaction_hash.lower(),
+                    network.lower(), account, int(transaction_lt), normalize_ton_hash(transaction_hash),
                 )
 
     async def get_ton_event_cursor(self, network: str, account: str) -> int | None:
