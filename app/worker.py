@@ -364,9 +364,11 @@ async def process_chain_payout_jobs() -> None:
             continue
         async def persist_payout_step(step: str, tx_hash: str) -> None:
             await db.record_chain_payout_step(deal_code, step, tx_hash)
+        async def persist_payout_receipt(step: str, receipt_hash: str) -> None:
+            await db.record_chain_payout_receipt(deal_code, step, receipt_hash)
         try:
             nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(
-                claimed, on_step=persist_payout_step
+                claimed, on_step=persist_payout_step, on_receipt=persist_payout_receipt
             )
             completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
             if completed:
@@ -413,7 +415,7 @@ async def process_nft_refund_jobs() -> None:
                 claimed["seller_wallet"],
                 expected_previous_owner=ton_service.escrow_address,
             )
-            updated = await db.mark_nft_returned(deal_code, receipt_hash)
+            updated = await db.mark_nft_returned(deal_code, tx_hash, receipt_hash)
             if not updated:
                 raise RuntimeError("Refund transaction was sent but DB finalization failed")
             await notify_deal_users(
