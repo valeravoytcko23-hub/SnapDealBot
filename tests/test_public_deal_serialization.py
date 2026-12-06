@@ -2,7 +2,9 @@ import unittest
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from app.main import serialize_public_deal
+from unittest.mock import AsyncMock, patch
+
+from app.main import api_get_deal, serialize_public_deal
 
 
 class PublicDealSerializationTests(unittest.TestCase):
@@ -43,6 +45,35 @@ class PublicDealSerializationTests(unittest.TestCase):
         deal = {"deal_code": "SD-ABC123", "seller_wallet": "private"}
         serialize_public_deal(deal)
         self.assertEqual(deal["seller_wallet"], "private")
+
+    async def test_non_participant_route_returns_redacted_deal(self):
+        deal = {
+            "deal_code": "SD-ABC123", "creator_id": 1001, "seller_id": 1001,
+            "buyer_id": None, "seller_wallet": "private-wallet",
+            "status": "created", "price_ton": Decimal("12.5"),
+        }
+        with patch("app.main.db.get_deal", new=AsyncMock(return_value=deal)):
+            response = await api_get_deal("SD-ABC123", {"id": 9999})
+
+        self.assertNotIn("seller_id", response["deal"])
+        self.assertNotIn("seller_wallet", response["deal"])
+        self.assertEqual(response["deal"]["deal_code"], "SD-ABC123")
+        self.assertEqual(response["messages"], [])
+
+    async def test_participant_route_retains_private_room_fields_and_messages(self):
+        deal = {
+            "deal_code": "SD-ABC123", "creator_id": 1001, "seller_id": 1001,
+            "buyer_id": None, "seller_wallet": "participant-wallet",
+            "status": "created",
+        }
+        messages = [{"id": 1, "sender_role": "seller", "message": "hello",
+                     "created_at": datetime(2026, 12, 6, tzinfo=timezone.utc)}]
+        with patch("app.main.db.get_deal", new=AsyncMock(return_value=deal)), \\
+             patch("app.main.db.get_deal_messages", new=AsyncMock(return_value=messages)):
+            response = await api_get_deal("SD-ABC123", {"id": 1001})
+
+        self.assertEqual(response["deal"]["seller_wallet"], "participant-wallet")
+        self.assertEqual(len(response["messages"]), 1)
 
 
 if __name__ == "__main__":
