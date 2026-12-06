@@ -14,6 +14,7 @@ class Settings(BaseSettings):
     DATABASE_URL: str = ""
 
     TON_NETWORK: str = "testnet"  # Safe default; switch only during the approved Mainnet release
+    TELEGRAM_INIT_DATA_MAX_AGE_SECONDS: int = 86400
     TONAPI_KEY: str = ""
     ESCROW_MNEMONIC: str = ""
     # Public address shared with the API; private mnemonic stays in the worker.
@@ -74,14 +75,14 @@ class Settings(BaseSettings):
             raise ValueError("WALLET_REFERRAL_REWARD_PERCENT must be between 0 and 50")
         return value
 
-    @field_validator("COMMISSION_PERCENT", "LARGE_DEAL_COMMISSION_PERCENT")
+    @field_validator("COMMISSION_PERCENT")
     @classmethod
     def validate_commission_percent(cls, value: Decimal) -> Decimal:
         if not Decimal("0") < value <= Decimal("100"):
             raise ValueError("COMMISSION_PERCENT must be greater than 0 and at most 100")
         return value
 
-    @field_validator("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON", "MIN_COMMISSION_TON", "LARGE_DEAL_COMMISSION_THRESHOLD_TON")
+    @field_validator("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON")
     @classmethod
     def validate_positive_financial_amounts(cls, value: Decimal) -> Decimal:
         if value <= 0:
@@ -102,10 +103,8 @@ class Settings(BaseSettings):
             raise ValueError("STEP_TIMEOUT_MINUTES must be positive")
         return value
 
-    COMMISSION_PERCENT: Decimal = Decimal("5.0")
-    MIN_COMMISSION_TON: Decimal = Decimal("0.5")
-    LARGE_DEAL_COMMISSION_THRESHOLD_TON: Decimal = Decimal("300")
-    LARGE_DEAL_COMMISSION_PERCENT: Decimal = Decimal("7")
+    # One flat platform commission rate for every deal size; no minimum or large-deal tier.
+    COMMISSION_PERCENT: Decimal = Decimal("3.0")
     GAS_RESERVE_TON: Decimal = Decimal("0.15")
     STEP_TIMEOUT_MINUTES: int = 20
 
@@ -145,16 +144,9 @@ class Settings(BaseSettings):
         if price <= 0:
             raise ValueError("Deal price must be positive")
 
-        if price > self.LARGE_DEAL_COMMISSION_THRESHOLD_TON:
-            fee = (price * self.LARGE_DEAL_COMMISSION_PERCENT / Decimal("100")).quantize(
-                Decimal("0.0001"), rounding=ROUND_UP
-            )
-        else:
-            raw_fee = (price * self.COMMISSION_PERCENT / Decimal("100")).quantize(
-                Decimal("0.0001"), rounding=ROUND_UP
-            )
-            fee = max(raw_fee, self.MIN_COMMISSION_TON)
-
+        fee = (price * self.COMMISSION_PERCENT / Decimal("100")).quantize(
+            Decimal("0.0001"), rounding=ROUND_UP
+        )
         gas = self.GAS_RESERVE_TON
         total_buyer = (price + fee + gas).quantize(Decimal("0.0001"))
         return {
@@ -163,6 +155,5 @@ class Settings(BaseSettings):
             "gas_reserve_ton": gas,
             "total_buyer_ton": total_buyer,
         }
-
 
 settings = Settings()
