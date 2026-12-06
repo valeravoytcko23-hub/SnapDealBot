@@ -18,6 +18,10 @@ class FakeConnection:
         self.queries.append((query, args))
         return self.fetchrow_result
 
+    async def execute(self, query, *args):
+        self.queries.append((query, args))
+        return "UPDATE 0"
+
 
 class FakePool:
     def __init__(self, connection):
