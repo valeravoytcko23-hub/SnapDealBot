@@ -620,7 +620,7 @@ class WalletService:
                 if not allowed:
                     raise ValueError("Заявка не ожидает ручного подтверждения выплаты")
                 await conn.execute(
-                    "UPDATE wallet_withdrawals SET status='paid',payout_tx=COALESCE(NULLIF(payout_tx, ''),$2),payout_receipt_tx=$2,reviewed_by=COALESCE($3,reviewed_by),updated_at=NOW() WHERE id=$1",
+                    "UPDATE wallet_withdrawals SET status='paid',payout_receipt_tx=$2,reviewed_by=COALESCE($3,reviewed_by),updated_at=NOW() WHERE id=$1",
                     withdrawal_id, tx_hash.strip(), admin_id
                 )
                 await conn.execute("UPDATE wallet_accounts SET locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", row["user_id"], row["amount_ton"])
