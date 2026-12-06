@@ -85,7 +85,7 @@ The code now has explicit switches for a controlled handoff:
 - `API_BACKGROUND_TASKS_ENABLED=true` (default): existing API behavior remains unchanged.
 - `WORKER_BLOCKCHAIN_WATCHER_ENABLED=false` (default): a newly provisioned worker does not compete with the API watcher until explicitly enabled.
 - `WORKER_TELEGRAM_POLLING_ENABLED=false` (default): the worker does not compete with API Telegram polling until explicitly enabled.
-- The worker loads signing material only when **both** `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. With either flag false it initializes a read-only TON client and never derives a wallet from `ESCROW_MNEMONIC`.
+- The worker loads signing material only when **both** `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. With either flag false it initializes a read-only TON client and never derives a wallet from `ESCROW_MNEMONIC`. A signing rehearsal additionally requires `TESTNET_PAYOUT_REHEARSAL_ENABLED=true`, `TON_NETWORK=testnet`, `API_BACKGROUND_TASKS_ENABLED=false`, and both worker consumer flags true; `TESTNET_PAYOUT_REHEARSAL_ENABLED` defaults to false and is not a Mainnet switch.
 
 Safe read-only handoff sequence once a dedicated Render Background Worker is available:
 
