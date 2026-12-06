@@ -11,7 +11,7 @@ class RuntimeSeparationTests(unittest.TestCase):
         source = (ROOT / relative_path).read_text(encoding="utf-8")
         return ast.parse(source)
 
-    def test_api_lifespan_does_not_start_background_consumers(self):
+    def test_free_web_lifespan_starts_background_consumers(self):
         tree = self._tree("app/main.py")
         lifespan = next(
             node for node in tree.body
@@ -20,10 +20,10 @@ class RuntimeSeparationTests(unittest.TestCase):
         referenced_names = {
             node.id for node in ast.walk(lifespan) if isinstance(node, ast.Name)
         }
-        self.assertNotIn("watcher_loop", referenced_names)
-        self.assertNotIn("dp", referenced_names)
-        self.assertNotIn("bot", referenced_names)
-        self.assertNotIn("init_wallet", referenced_names)
+        self.assertIn("watcher_loop", referenced_names)
+        self.assertIn("dp", referenced_names)
+        self.assertIn("bot", referenced_names)
+        self.assertIn("init_wallet", referenced_names)
 
     def test_api_wallet_address_is_public_config_not_lazy_signer_init(self):
         tree = self._tree("app/ton_service.py")
