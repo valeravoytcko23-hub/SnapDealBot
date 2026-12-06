@@ -446,6 +446,17 @@ class WalletService:
                      "approval_count":r["approval_count"],"approving_admin_ids":r["approving_admin_ids"],
                      "created_at":r["created_at"].isoformat()} for r in rows]
 
+    async def get_withdrawal_for_reconciliation(self, withdrawal_id: int) -> dict | None:
+        """Read the immutable payment intent needed for recipient-side chain verification."""
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT id, user_id, amount_ton, destination_wallet, status
+                   FROM wallet_withdrawals WHERE id=$1""",
+                withdrawal_id,
+            )
+            return dict(row) if row else None
+
     async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> dict:
         pool = self._pool()
         async with pool.acquire() as conn:
