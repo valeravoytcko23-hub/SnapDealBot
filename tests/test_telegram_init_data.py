@@ -12,10 +12,10 @@ from app.security import verify_telegram_init_data
 
 
 class TelegramInitDataTests(unittest.TestCase):
-    def _signed_init_data(self, user_payload):
+    def _signed_init_data(self, user_payload, auth_date=None):
         token = "test-bot-token"
         values = {
-            "auth_date": str(int(time.time())),
+            "auth_date": str(int(time.time()) if auth_date is None else auth_date),
             "user": json.dumps(user_payload, separators=(",", ":")),
         }
         check = "\n".join(f"{key}={value}" for key, value in sorted(values.items()))
@@ -39,6 +39,46 @@ class TelegramInitDataTests(unittest.TestCase):
         with patch("app.security.settings.BOT_TOKEN", token):
             with self.assertRaises(HTTPException):
                 verify_telegram_init_data(init_data)
+
+    def test_rejects_expired_signed_init_data(self):
+        token, init_data = self._signed_init_data(
+            {"id": 12345}, auth_date=int(time.time()) - 86401
+        )
+        with patch("app.security.settings.BOT_TOKEN", token):
+            with self.assertRaises(HTTPException) as raised:
+                verify_telegram_init_data(init_data)
+        self.assertEqual(raised.exception.status_code, 401)
+
+    def test_rejects_future_dated_signed_init_data(self):
+        token, init_data = self._signed_init_data(
+            {"id": 12345}, auth_date=int(time.time()) + 31
+        )
+        with patch("app.security.settings.BOT_TOKEN", token):
+            with self.assertRaises(HTTPException) as raised:
+                verify_telegram_init_data(init_data)
+        self.assertEqual(raised.exception.status_code, 401)
+
+    def test_uses_configured_max_age(self):
+        token, init_data = self._signed_init_data(
+            {"id": 12345}, auth_date=int(time.time()) - 61
+        )
+        with (
+            patch("app.security.settings.BOT_TOKEN", token),
+            patch("app.security.settings.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS", 60),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                verify_telegram_init_data(init_data)
+        self.assertEqual(raised.exception.status_code, 401)
+
+    def test_rejects_non_positive_configured_max_age(self):
+        token, init_data = self._signed_init_data({"id": 12345})
+        with (
+            patch("app.security.settings.BOT_TOKEN", token),
+            patch("app.security.settings.TELEGRAM_INIT_DATA_MAX_AGE_SECONDS", 0),
+        ):
+            with self.assertRaises(HTTPException) as raised:
+                verify_telegram_init_data(init_data)
+        self.assertEqual(raised.exception.status_code, 503)
 
 
 if __name__ == "__main__":
