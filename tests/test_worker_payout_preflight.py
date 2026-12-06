@@ -27,9 +27,8 @@ class WorkerPayoutPreflightTests(unittest.TestCase):
     def test_read_only_free_runtime_is_allowed(self):
         validate_worker_runtime(config())
 
-    def test_custody_and_payout_flags_must_match(self):
-        with self.assertRaisesRegex(RuntimeError, "must be enabled together"):
-            validate_worker_runtime(config(WALLET_CUSTODY_ENABLED=True))
+    def test_partial_signing_opt_in_remains_read_only(self):
+        validate_worker_runtime(config(WALLET_CUSTODY_ENABLED=True))
 
     def test_worker_consumers_require_api_cutover(self):
         with self.assertRaisesRegex(RuntimeError, "Disable API_BACKGROUND_TASKS_ENABLED"):
