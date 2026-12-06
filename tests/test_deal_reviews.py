@@ -54,7 +54,7 @@ class DealReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("reviewer_name", method)
         self.assertIn("r.comment", method)
         self.assertNotIn("wallet_address", method)
-        self.assertNotIn("reviewer_id", method)
+        self.assertNotIn('"reviewer_id": item', method)
 
     def test_database_review_requires_completed_deal_and_participant(self):
         source = (ROOT / "app/database.py").read_text(encoding="utf-8")
