@@ -56,8 +56,15 @@ FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Free-tier deployment: keep exactly one API instance and run the bot
-    # poller + read-only TON watcher here (no paid Render Worker or signer key).
+    # Free-tier deployment is intentionally Testnet-only and read-only.
+    # Refuse startup if a stale Render environment still points at Mainnet or
+    # enables custody/payout flags; this process never loads signing material.
+    if settings.TON_NETWORK.strip().lower() != "testnet":
+        raise RuntimeError("Free-tier runtime is Testnet-only; set TON_NETWORK=testnet")
+    if settings.WALLET_CUSTODY_ENABLED or settings.PAYOUT_AUTOMATION_ENABLED:
+        raise RuntimeError("Free-tier runtime cannot enable wallet custody or payout automation")
+
+    # Run exactly one API instance with Telegram polling and a read-only TON watcher.
     await db.connect()
     stop_event = asyncio.Event()
     watcher_task = None
