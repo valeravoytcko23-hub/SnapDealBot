@@ -219,6 +219,95 @@ class Database:
             )
             return dict(row)
 
+    async def get_deal_review_context(self, deal_code: str, user_id: int) -> dict | None:
+        """Return the counterpart and any existing review for a completed participant deal."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT d.status,
+                       CASE WHEN d.seller_id=$2 THEN d.buyer_id ELSE d.seller_id END AS reviewee_id,
+                       u.username AS reviewee_username,
+                       u.first_name AS reviewee_first_name,
+                       own.rating AS own_rating,
+                       own.comment AS own_comment,
+                       COALESCE(stats.review_count,0) AS review_count,
+                       stats.average_rating
+                FROM deals d
+                LEFT JOIN users u ON u.id = CASE WHEN d.seller_id=$2 THEN d.buyer_id ELSE d.seller_id END
+                LEFT JOIN deal_reviews own ON own.deal_code=d.deal_code AND own.reviewer_id=$2
+                LEFT JOIN LATERAL (
+                    SELECT COUNT(*)::int AS review_count, ROUND(AVG(rating)::numeric,2) AS average_rating
+                    FROM deal_reviews WHERE reviewee_id=CASE WHEN d.seller_id=$2 THEN d.buyer_id ELSE d.seller_id END
+                ) stats ON TRUE
+                WHERE d.deal_code=$1 AND d.status='completed'
+                  AND $2 IN (d.seller_id,d.buyer_id)
+                """,
+                deal_code.upper(), user_id,
+            )
+            return dict(row) if row else None
+
+    async def create_deal_review(
+        self, deal_code: str, reviewer_id: int, rating: int, comment: str
+    ) -> dict:
+        """Record one review for the other participant, and only after completed settlement."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                deal = await conn.fetchrow(
+                    "SELECT status,seller_id,buyer_id FROM deals WHERE deal_code=$1 FOR UPDATE",
+                    deal_code.upper(),
+                )
+                if not deal:
+                    raise ValueError("Сделка не найдена")
+                if deal["status"] != "completed":
+                    raise ValueError("Оставить отзыв можно только после завершения сделки")
+                if reviewer_id == deal["seller_id"]:
+                    reviewee_id = deal["buyer_id"]
+                elif reviewer_id == deal["buyer_id"]:
+                    reviewee_id = deal["seller_id"]
+                else:
+                    raise ValueError("Оставить отзыв могут только участники сделки")
+                if reviewee_id is None or reviewee_id == reviewer_id:
+                    raise ValueError("Для этой сделки нет второго участника")
+                inserted = await conn.fetchrow(
+                    """
+                    INSERT INTO deal_reviews(deal_code,reviewer_id,reviewee_id,rating,comment)
+                    VALUES($1,$2,$3,$4,$5)
+                    ON CONFLICT(deal_code,reviewer_id) DO NOTHING
+                    RETURNING id,rating,comment,created_at
+                    """,
+                    deal_code.upper(), reviewer_id, reviewee_id, rating, comment.strip(),
+                )
+                if not inserted:
+                    raise ValueError("Вы уже оставили отзыв по этой сделке")
+                stats = await conn.fetchrow(
+                    """SELECT COUNT(*)::int AS review_count,
+                              ROUND(AVG(rating)::numeric,2) AS average_rating
+                       FROM deal_reviews WHERE reviewee_id=$1""",
+                    reviewee_id,
+                )
+                return {
+                    "review": dict(inserted),
+                    "reviewee_id": reviewee_id,
+                    "review_count": stats["review_count"],
+                    "average_rating": str(stats["average_rating"]) if stats["average_rating"] is not None else None,
+                }
+
+    async def get_user_reputation(self, user_id: int) -> dict:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT COUNT(*)::int AS review_count,
+                          ROUND(AVG(rating)::numeric,2) AS average_rating
+                   FROM deal_reviews WHERE reviewee_id=$1""",
+                user_id,
+            )
+            return {
+                "review_count": row["review_count"],
+                "average_rating": str(row["average_rating"]) if row["average_rating"] is not None else None,
+            }
+
     async def get_deal(self, deal_code: str) -> dict | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
