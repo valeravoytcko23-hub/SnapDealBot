@@ -18,7 +18,7 @@ jobs:
       - name: Compile application
         run: python -m compileall -q app
       - name: Check undefined Python names
-        run: python -m pyflakes app tests
+        run: python -m pyflakes app scripts tests
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
