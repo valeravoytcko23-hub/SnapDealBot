@@ -47,3 +47,7 @@ Opening a dispute changes the deal to `disputed`, preventing the normal payment 
 ## Browser origin policy
 
 Credentialed CORS is restricted to the origin derived from `WEBAPP_URL`. If a separate trusted browser origin is needed, add it to `CORS_ALLOWED_ORIGINS` as a comma-separated list of exact origins (scheme and host, no paths). Wildcard origins are intentionally ignored.
+
+## NFT payout receipt verification
+
+NFT delivery is not considered settled from the escrow-side broadcast hash or a current-owner lookup alone. The recipient account must expose a TEP-62 `ownership_assigned` notification for the exact NFT item, with `previous_owner` equal to the configured escrow wallet and recipient equal to the intended buyer/seller. The notification trace must pass the finalized-trace validator, and a fresh NFT lookup must confirm the current owner. Chain payouts, internal-wallet NFT payouts, and NFT refunds use this verification before progressing. Admin recovery of an internal-wallet NFT payout no longer accepts a pasted transaction hash; the API independently discovers and verifies the recipient receipt. If the provider cannot return complete evidence, the operation remains in manual review.
