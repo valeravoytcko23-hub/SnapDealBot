@@ -38,11 +38,10 @@ Provide a separate, authenticated operations workspace at `/admin`. The console 
 
 ## Commission policy
 
-- For deals with price **at or below 300 TON**, platform commission is **5%**, with a **minimum fee of 0.5 TON**.
-- For deals with price **strictly greater than 300 TON**, platform commission is **7%**. The 0.5 TON minimum applies only to the at-or-below-300 TON tier.
-- Boundary behavior: a 300 TON deal uses 5% (15 TON fee); a deal above 300 TON uses 7%.
-- Fee calculation is server-authoritative, deterministic, stored on the deal at creation, visible to both parties before confirmation, and covered by boundary tests.
-- Existing VIP discounts are currently applied after the tier fee is calculated. This behavior is preserved for now; whether VIP discounts should continue to reduce the new 7% tier should be reviewed before production rollout.
+- Platform commission is a flat **3% of the deal price** at every deal size.
+- There is no minimum commission and no higher percentage tier for large deals.
+- VIP discounts, when configured for an account, reduce the 3% base commission; they never increase it.
+- Fee calculation is server-authoritative, deterministic, stored on the deal at creation, visible to both parties before confirmation, and covered by tests across small and large deal values.
 - Gas reserve is a separate line item and must not be presented as platform commission.
 
 ## Security and operations requirements
