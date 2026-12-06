@@ -23,8 +23,9 @@ class RuntimeSeparationTests(unittest.TestCase):
         self.assertIn("watcher_loop", referenced_names)
         self.assertIn("dp", referenced_names)
         self.assertIn("bot", referenced_names)
-        self.assertIn("init_client", referenced_names)
-        self.assertNotIn("init_wallet", referenced_names)
+        attribute_names = {node.attr for node in ast.walk(lifespan) if isinstance(node, ast.Attribute)}
+        self.assertIn("init_client", attribute_names)
+        self.assertNotIn("init_wallet", attribute_names)
 
     def test_free_render_blueprint_has_no_paid_worker_or_signing_secret(self):
         blueprint = (ROOT / "render.yaml").read_text(encoding="utf-8")
