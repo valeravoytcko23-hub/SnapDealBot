@@ -1099,11 +1099,6 @@ async def api_admin_mark_withdrawal_paid(withdrawal_id: int, tg_user: dict = Dep
         result = await wallet_service.mark_withdrawal_paid(
             withdrawal_id, admin_id, receipt_hash
         )
-        if result.get("status") == "paid":
-            await write_admin_audit(
-                admin_id, "withdrawal_mark_paid", "withdrawal", str(withdrawal_id),
-                "verified recipient receipt: " + receipt_hash,
-            )
         return {**result, "receipt_tx": receipt_hash}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
