@@ -690,6 +690,69 @@ class Database:
                 return deal
 
 
+    async def admin_complete_chain_payout_reconciliation(
+        self, deal_code: str, nft_receipt: str, seller_receipt: str,
+        fee_receipt: str, admin_id: int
+    ) -> dict | None:
+        """Atomically settle a quarantined payout from independently verified recipient receipts."""
+        if not all(isinstance(value, str) and value.strip() for value in (
+            nft_receipt, seller_receipt, fee_receipt
+        )):
+            raise ValueError("All required recipient receipts must be verified")
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE""",
+                    deal_code.upper(),
+                )
+                if not row:
+                    return None
+                deal = dict(row)
+                if (
+                    deal.get("status") != "paid"
+                    or deal.get("payment_source") != "chain"
+                    or deal.get("payout_state") not in (
+                        "sending", "nft_sent", "seller_paid", "fee_paid", "manual_review"
+                    )
+                ):
+                    return None
+                fee_amount = Decimal(str(deal["fee_ton"]))
+                if fee_amount > 0 and fee_receipt == "skipped":
+                    raise ValueError("Fee receipt is required for a fee-bearing payout")
+                if fee_amount == 0 and fee_receipt != "skipped":
+                    raise ValueError("Zero-fee payout must use the skipped fee receipt marker")
+                updated = await conn.fetchrow(
+                    """
+                    UPDATE deals SET
+                        nft_payout_receipt_tx=$2,
+                        ton_payout_receipt_tx=$3,
+                        fee_payout_receipt_tx=$4,
+                        nft_payout_tx=COALESCE(NULLIF(nft_payout_tx, ''), $2),
+                        ton_payout_tx=COALESCE(NULLIF(ton_payout_tx, ''), $3),
+                        fee_payout_tx=CASE
+                            WHEN fee_ton=0 THEN 'skipped'
+                            ELSE COALESCE(NULLIF(fee_payout_tx, ''), $4)
+                        END,
+                        status='completed', payout_state='completed',
+                        payout_error=NULL, payout_reviewed_by=$5, updated_at=NOW()
+                    WHERE deal_code=$1 AND status='paid' AND payment_source='chain'
+                    RETURNING *;
+                    """,
+                    deal_code.upper(), nft_receipt.strip(), seller_receipt.strip(),
+                    fee_receipt.strip(), admin_id,
+                )
+                if not updated:
+                    return None
+                result = dict(updated)
+                for user_id in (result.get("seller_id"), result.get("buyer_id")):
+                    if user_id:
+                        await conn.execute(
+                            "UPDATE users SET deals_completed=deals_completed+1 WHERE id=$1",
+                            user_id,
+                        )
+                return result
+
     async def reserve_wallet_deal_payment(self, deal_code: str, buyer_id: int) -> dict:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
