@@ -88,13 +88,13 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
                 },
             }],
         }
-        with patch.object(worker.settings, "TON_HIGH_LEVEL_EVENTS_ENABLED", True), \\
-             patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
-             patch.object(worker.ton_service, "_escrow_address", ESCROW), \\
-             patch.object(worker.db, "get_ton_event_cursor", new=AsyncMock(return_value=100)), \\
-             patch.object(worker.ton_service, "fetch_escrow_events", new=AsyncMock(return_value=[event])), \\
-             patch.object(worker.db, "is_ton_event_processed", new=AsyncMock(return_value=True)), \\
-             patch.object(worker.db, "mark_ton_event_processed", new=AsyncMock()) as mark, \\
+        with patch.object(worker.settings, "TON_HIGH_LEVEL_EVENTS_ENABLED", True), \
+             patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.ton_service, "_escrow_address", ESCROW), \
+             patch.object(worker.db, "get_ton_event_cursor", new=AsyncMock(return_value=100)), \
+             patch.object(worker.ton_service, "fetch_escrow_events", new=AsyncMock(return_value=[event])), \
+             patch.object(worker.db, "is_ton_event_processed", new=AsyncMock(return_value=True)), \
+             patch.object(worker.db, "mark_ton_event_processed", new=AsyncMock()) as mark, \
              patch.object(worker.db, "confirm_nft_deposit", new=AsyncMock()) as confirm:
             await worker.process_blockchain_events()
 
@@ -103,23 +103,23 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_in_progress_event_does_not_advance_checkpoint(self):
         event = {"event_id": "event-open-001", "lt": 124, "in_progress": True, "actions": []}
-        with patch.object(worker.settings, "TON_HIGH_LEVEL_EVENTS_ENABLED", True), \\
-             patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
-             patch.object(worker.ton_service, "_escrow_address", ESCROW), \\
-             patch.object(worker.db, "get_ton_event_cursor", new=AsyncMock(return_value=100)), \\
-             patch.object(worker.ton_service, "fetch_escrow_events", new=AsyncMock(return_value=[event])), \\
+        with patch.object(worker.settings, "TON_HIGH_LEVEL_EVENTS_ENABLED", True), \
+             patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.ton_service, "_escrow_address", ESCROW), \
+             patch.object(worker.db, "get_ton_event_cursor", new=AsyncMock(return_value=100)), \
+             patch.object(worker.ton_service, "fetch_escrow_events", new=AsyncMock(return_value=[event])), \
              patch.object(worker.db, "mark_ton_event_processed", new=AsyncMock()) as mark:
             await worker.process_blockchain_events()
         mark.assert_not_awaited()
 
     async def test_inbox_database_failure_prevents_transaction_cursor_advance(self):
         transaction = {"hash": "fixture-hash", "lt": "125", "success": True, "aborted": False}
-        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
-             patch.object(worker.ton_service, "_escrow_address", ESCROW), \\
-             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \\
-             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \\
-             patch("app.worker.extract_escrow_transaction_candidate", return_value=None), \\
-             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(side_effect=RuntimeError("simulated PostgreSQL outage"))), \\
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.ton_service, "_escrow_address", ESCROW), \
+             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \
+             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=[transaction])), \
+             patch("app.worker.extract_escrow_transaction_candidate", return_value=None), \
+             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock(side_effect=RuntimeError("simulated PostgreSQL outage"))), \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
             with self.assertRaisesRegex(RuntimeError, "PostgreSQL outage"):
                 await worker.ingest_low_level_ton_transactions()
