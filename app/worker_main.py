@@ -67,7 +67,11 @@ async def run_worker() -> None:
         ton_service.init_wallet()
 
         stop_event = asyncio.Event()
-        watcher_task = asyncio.create_task(watcher_loop(stop_event))
+        if settings.WORKER_BLOCKCHAIN_WATCHER_ENABLED:
+            watcher_task = asyncio.create_task(watcher_loop(stop_event))
+            logger.info("Blockchain watcher started in dedicated worker")
+        else:
+            logger.info("Worker blockchain watcher is disabled")
         stop_task = asyncio.create_task(stop_event.wait())
 
         loop = asyncio.get_running_loop()
