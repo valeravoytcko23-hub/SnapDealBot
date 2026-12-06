@@ -83,7 +83,7 @@ Finance-admin reconciliation for quarantined chain payouts and NFT refunds is im
 
 ### Automated verification on branch head
 
-The latest PR head `fb7acda74e38890a236c2c2f380b1165d899cc51` passed:
+The code-and-test commit `fb7acda74e38890a236c2c2f380b1165d899cc51` passed the full verification set. The subsequent documentation-only head `c2a5f94c6432059168d8c2c8d00174bfa12c17e9` also passed fresh CI and SnapDeal checks:
 
 - GitHub Actions CI (push and pull-request runs): Python compilation, Pyflakes across `app`, `scripts`, and `tests`; frontend JavaScript syntax; payout dry-run simulations; unit tests; PostgreSQL schema bootstrap; and repeat-application/hash-repair checks.
 - SnapDeal checks: **196 unit tests passed**, Pyflakes, and frontend JavaScript syntax.
@@ -93,6 +93,8 @@ Run records:
 - CI push: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694613413
 - CI pull request: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694617847
 - SnapDeal checks: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694617942
+- Latest documentation-head CI (pull request): https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694695890
+- Latest documentation-head SnapDeal checks: https://github.com/valeravoytcko23-hub/SnapDealBot/actions/runs/47694695932
 
 ### Additional deterministic fault-injection coverage
 
