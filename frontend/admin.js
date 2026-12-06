@@ -117,7 +117,7 @@
         controls += action("Одобрить", "approve-withdrawal", x.id, "primary");
         controls += action("Отклонить", "reject-withdrawal", x.id, "danger");
       }
-      if (["approved", "processing", "manual_review"].includes(x.status)) {
+      if (["approved", "manual_review"].includes(x.status)) {
         controls += action("Сверить TX", "mark-withdrawal-paid", x.id);
       }
       return '<article class="item"><div><b>Вывод #' + esc(x.id) + ' · ' +
@@ -137,7 +137,7 @@
       '</small></div><strong>' + money(x.price_ton) + '</strong></article>'
     );
     rows("wallet-payouts", wp.payouts, x => {
-      const canReconcile = ["nft_sent", "manual_review"].includes(x.payout_state);
+      const canReconcile = ["nft_sending", "manual_review"].includes(x.payout_state);
       const controls = canReconcile ? action("Внести TX для сверки", "confirm-wallet-payout", x.deal_code) : "";
       return '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
         esc(x.payout_state) + '</b><small>' + esc(x.nft_address) +
@@ -248,7 +248,7 @@
         { note: note.trim() }, approve ? "Заявка одобрена" : "Заявка отклонена", "finance");
     } else if (actionName === "mark-withdrawal-paid") {
       const tx = window.prompt("Вставьте подтверждённый hash транзакции TON:");
-      if (!tx || tx.trim().length < 8) return toast("Нужен корректный hash транзакции");
+      if (!tx || tx.trim().length < 16) return toast("Hash транзакции должен содержать не менее 16 символов");
       await runAction(button, actionName + id,
         "/api/admin/withdrawals/" + encodeURIComponent(id) + "/paid",
         { tx_hash: tx.trim() }, "TX передан на сверку", "finance");
@@ -262,7 +262,7 @@
       try {
         const { messages = [] } = await api("/api/admin/disputes/" + encodeURIComponent(id) + "/messages");
         const text = messages.map(m =>
-          (m.created_at || "") + " · " + (m.sender_role || "участник") + ": " + (m.message || "")
+          (m.created_at || "") + " · " + (m.sender_role || "участник") + ": " + (m.body || "")
         ).join("\n\n");
         window.alert(text || "Сообщений пока нет");
       } catch (error) { toast(error.message); }
@@ -293,10 +293,25 @@
       return;
     }
     try {
-      await api("/api/admin/overview");
+      const session = await api("/api/admin/session");
+      const permissions = new Set(session.permissions || []);
+      const can = (permission) => session.is_superadmin || permissions.has(permission);
+      const required = {
+        overview: "finance", users: "read", deals: "read",
+        finance: "finance", disputes: "disputes", audit: "finance", system: "read"
+      };
+      let firstView = "";
+      document.querySelectorAll("#nav button").forEach((button) => {
+        const allowed = can(required[button.dataset.view] || "read");
+        button.classList.toggle("hidden", !allowed);
+        if (allowed && !firstView) firstView = button.dataset.view;
+      });
+      if (!firstView) throw new Error("У вашей роли нет доступных разделов");
       $("admin-app").classList.remove("hidden");
-      $("admin-status").textContent = "Доступ подтверждён";
-      await openView("overview");
+      $("admin-status").textContent = session.is_superadmin
+        ? "Суперадминистратор"
+        : "Доступ подтверждён · " + (session.permissions || []).join(", ");
+      await openView(firstView);
     } catch (error) {
       $("access-error").classList.remove("hidden");
       $("admin-status").textContent = "Доступ запрещён";
