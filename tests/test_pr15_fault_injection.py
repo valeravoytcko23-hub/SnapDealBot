@@ -116,12 +116,12 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
             {"hash": "oldest-fixture-hash", "lt": "100", "success": True, "aborted": False},
             {"hash": "next-fixture-hash", "lt": "200", "success": True, "aborted": False},
         ]
-        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \\
-             patch.object(worker.ton_service, "_escrow_address", ESCROW), \\
-             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \\
-             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=transactions)) as fetch, \\
-             patch("app.worker.extract_escrow_transaction_candidate", return_value=None), \\
-             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock()), \\
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.ton_service, "_escrow_address", ESCROW), \
+             patch.object(worker.db, "get_ton_transaction_cursor", new=AsyncMock(return_value=None)), \
+             patch.object(worker.ton_service, "fetch_escrow_transactions", new=AsyncMock(return_value=transactions)) as fetch, \
+             patch("app.worker.extract_escrow_transaction_candidate", return_value=None), \
+             patch.object(worker.db, "store_ton_transaction_candidate", new=AsyncMock()), \
              patch.object(worker.db, "mark_ton_transaction_ingested", new=AsyncMock()) as checkpoint:
             await worker.ingest_low_level_ton_transactions()
 
