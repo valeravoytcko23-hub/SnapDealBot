@@ -229,6 +229,21 @@ def serialize_deal(deal: dict) -> dict:
 
 @app.get("/health")
 async def health():
+    """Readiness probe: report healthy only when the API can reach PostgreSQL."""
+    if db.pool is None:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reason": "database_pool_unavailable"},
+        )
+    try:
+        async with db.pool.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+    except Exception:
+        logger.exception("Readiness check failed: PostgreSQL is unavailable")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reason": "database_unavailable"},
+        )
     return {"status": "ok", "network": settings.TON_NETWORK, "escrow_wallet": ton_service.escrow_address}
 
 
