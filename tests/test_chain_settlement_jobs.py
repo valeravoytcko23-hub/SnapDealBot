@@ -173,7 +173,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "fee_ton": "0.5",
             "payout_state": "pending",
         }
-        async def submit_then_fail_fee(claimed, on_step):
+        async def submit_then_fail_fee(claimed, on_step, on_receipt=None):
             await on_step("nft", "nft-submitted")
             await on_step("seller", "seller-submitted")
             raise RuntimeError("fee transfer outcome unknown")
