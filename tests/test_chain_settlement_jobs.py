@@ -342,5 +342,50 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(worker.chain_payout_automation_enabled())
 
 
+    async def test_restarted_worker_never_rebroadcasts_a_partially_submitted_payout(self):
+        # A persisted in-flight step means a prior worker may already have
+        # broadcast a transaction. Recovery must quarantine/reconcile, not resend.
+        for state in ("sending", "nft_sent", "seller_paid", "fee_paid", "manual_review"):
+            with self.subTest(payout_state=state), \
+                 patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+                 patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+                 patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+                 patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()) as stale, \
+                 patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(
+                     return_value=[{"deal_code": "SD-RESTART1", "payout_state": state}]
+                 )), \
+                 patch.object(worker.db, "claim_chain_payout", new=AsyncMock()) as claim, \
+                 patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock()) as send:
+                await worker.process_chain_payout_jobs()
+
+            stale.assert_awaited_once_with(stale_minutes=5)
+            claim.assert_not_awaited()
+            send.assert_not_awaited()
+
+    async def test_concurrent_or_repeated_worker_scan_does_not_send_when_claim_is_lost(self):
+        deal = {
+            "deal_code": "SD-DUPLICATE1",
+            "payout_state": "pending",
+            "buyer_wallet": "buyer",
+            "seller_wallet": "seller",
+            "nft_address": "nft",
+            "price_ton": "10",
+            "fee_ton": "0.5",
+        }
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()), \
+             patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[deal])), \
+             patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=None)) as claim, \
+             patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock()) as send, \
+             patch.object(worker, "notify_deal_users", new=AsyncMock()):
+            await worker.process_chain_payout_jobs()
+            await worker.process_chain_payout_jobs()
+
+        self.assertEqual(claim.await_count, 2)
+        send.assert_not_awaited()
+
+
 if __name__ == "__main__":
     unittest.main()
