@@ -971,11 +971,97 @@ async def api_admin_chain_payouts(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user, "finance")
     return {"payouts": await db.list_chain_payouts_for_review()}
 
+
+@app.post("/api/admin/chain-payouts/{deal_code}/reconcile")
+async def api_admin_reconcile_chain_payout(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user, "finance")
+    deal = await db.get_deal(deal_code)
+    if not deal:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if deal.get("status") != "paid" or deal.get("payment_source") != "chain" or deal.get("payout_state") not in ("sending", "nft_sent", "seller_paid", "fee_paid", "manual_review"):
+        raise HTTPException(status_code=409, detail="Сделка не ожидает ручной сверки chain-выплаты")
+    try:
+        nft_receipt = await ton_service.verify_nft_transfer_received(
+            deal["nft_address"], deal["buyer_wallet"],
+            expected_previous_owner=ton_service.escrow_address,
+        )
+        seller_receipt = await ton_service.verify_ton_transfer_received(
+            deal["seller_wallet"], Decimal(str(deal["price_ton"])),
+            f"SnapDeal {deal['deal_code']} payout",
+            expected_sender=ton_service.escrow_address,
+        )
+        fee_amount = Decimal(str(deal["fee_ton"]))
+        if fee_amount > 0:
+            if not settings.FEE_WALLET:
+                raise HTTPException(status_code=503, detail="FEE_WALLET не настроен; сверка комиссии невозможна")
+            fee_destination = normalize_ton_address(settings.FEE_WALLET)
+            fee_receipt = await ton_service.verify_ton_transfer_received(
+                fee_destination, fee_amount, f"SnapDeal {deal['deal_code']} fee",
+                expected_sender=ton_service.escrow_address,
+            )
+        else:
+            fee_receipt = "skipped"
+        completed = await db.admin_complete_chain_payout_reconciliation(
+            deal_code, nft_receipt, seller_receipt, fee_receipt, admin_id
+        )
+        if not completed:
+            raise HTTPException(status_code=409, detail="Состояние сделки изменилось; повторите сверку")
+        try:
+            await notify_deal_users(
+                completed, f"✅ Выплата по сделке {deal_code} подтверждена по on-chain receipts."
+            )
+        except Exception:
+            logger.exception("Chain payout reconciled but participant notification failed for %s", deal_code)
+        return {"status": "reconciled", "receipts": {
+            "nft": nft_receipt, "seller": seller_receipt, "fee": fee_receipt
+        }}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Chain payout reconciliation failed for %s", deal_code)
+        raise HTTPException(status_code=502, detail="Не удалось проверить полный комплект receipts в TON") from exc
+
 @app.get("/api/admin/refunds")
 @app.get("/api/admin/nft-refunds")
 async def api_admin_refunds(tg_user: dict = Depends(get_current_tg_user)):
     require_admin(tg_user, "finance")
     return {"refunds": await db.list_refunds_for_review(limit=200)}
+
+
+@app.post("/api/admin/refunds/{deal_code}/reconcile")
+async def api_admin_reconcile_nft_refund(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user, "finance")
+    deal = await db.get_deal(deal_code)
+    if not deal:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if deal.get("status") != "refund_review":
+        raise HTTPException(status_code=409, detail="Возврат не ожидает ручной сверки")
+    try:
+        receipt_hash = await ton_service.verify_nft_transfer_received(
+            deal["nft_address"], deal["seller_wallet"],
+            expected_previous_owner=ton_service.escrow_address,
+        )
+        updated = await db.admin_reconcile_nft_refund(deal_code, receipt_hash, admin_id)
+        if not updated:
+            raise HTTPException(status_code=409, detail="Состояние возврата изменилось; повторите сверку")
+        try:
+            await notify_deal_users(updated, f"↩️ Возврат NFT по сделке {deal_code} подтверждён в TON.")
+        except Exception:
+            logger.exception("NFT refund reconciled but participant notification failed for %s", deal_code)
+        return {"status": "reconciled", "receipt_tx": receipt_hash}
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("NFT refund reconciliation failed for %s", deal_code)
+        raise HTTPException(status_code=502, detail="Не удалось проверить NFT receipt в TON") from exc
 
 
 @app.get("/api/admin/disputes")
@@ -996,14 +1082,31 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
-async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
+async def api_admin_mark_withdrawal_paid(withdrawal_id: int, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user, "finance")
+    withdrawal = await wallet_service.get_withdrawal_for_reconciliation(withdrawal_id)
+    if not withdrawal:
+        raise HTTPException(status_code=404, detail="Заявка на вывод не найдена")
+    if withdrawal.get("status") not in ("approved", "manual_review"):
+        raise HTTPException(status_code=409, detail="Вывод не ожидает ручной сверки")
     try:
-        result = await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
-        await write_admin_audit(admin_id, "withdrawal_mark_paid", "withdrawal", str(withdrawal_id), payload.tx_hash)
-        return result
+        receipt_hash = await ton_service.verify_ton_transfer_received(
+            withdrawal["destination_wallet"],
+            Decimal(str(withdrawal["amount_ton"])),
+            f"SnapDeal withdrawal #{withdrawal_id}",
+            expected_sender=ton_service.escrow_address,
+        )
+        result = await wallet_service.mark_withdrawal_paid(
+            withdrawal_id, admin_id, receipt_hash
+        )
+        return {**result, "receipt_tx": receipt_hash}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Withdrawal reconciliation failed for %s", withdrawal_id)
+        raise HTTPException(status_code=502, detail="Не удалось проверить TON receipt получателя") from exc
 
 
 
@@ -1014,14 +1117,28 @@ async def api_admin_wallet_payouts(tg_user: dict = Depends(get_current_tg_user))
 
 
 @app.post("/api/admin/payouts/{deal_code}/confirm-nft-sent")
-async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
+async def api_admin_confirm_wallet_nft_sent(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user, "finance")
+    deal = await db.get_deal(deal_code)
+    if not deal:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if deal.get("status") != "paid" or deal.get("payment_source") != "wallet" or deal.get("payout_state") not in ("nft_sending", "manual_review"):
+        raise HTTPException(status_code=409, detail="Сделка не ожидает сверки NFT-выплаты")
     try:
-        await db.admin_confirm_wallet_nft_sent(deal_code, payload.tx_hash, admin_id)
-        await write_admin_audit(admin_id, "wallet_payout_reconcile", "deal", deal_code, payload.tx_hash)
-        return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
+        receipt_hash = await ton_service.verify_nft_transfer_received(
+            deal["nft_address"], deal["buyer_wallet"],
+            expected_previous_owner=ton_service.escrow_address,
+        )
+        await db.admin_confirm_wallet_nft_sent(deal_code, receipt_hash, admin_id)
+        await write_admin_audit(admin_id, "wallet_payout_reconcile", "deal", deal_code, "verified recipient receipt: " + receipt_hash)
+        return {"status": "reconciled", "receipt_tx": receipt_hash, "note": "Получение NFT подтверждено on-chain; внутренний ledger завершит расчёт"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Wallet payout on-chain reconciliation failed for %s", deal_code)
+        raise HTTPException(status_code=502, detail="Не удалось проверить NFT receipt в TON") from exc
 
 
 @app.get("/api/admin/disputes/{dispute_id}/messages")

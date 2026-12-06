@@ -20,20 +20,22 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "fee_ton": "0.5",
         }
         on_step = AsyncMock()
+        on_receipt = AsyncMock()
         with patch.object(service, "transfer_nft", new=AsyncMock(return_value="nft-send")), \
-             patch.object(service, "get_nft_info", new=AsyncMock(return_value={"owner_address": deal["buyer_wallet"]})), \
+             patch.object(service, "verify_nft_transfer_received", new=AsyncMock(return_value="nft-receipt")), \
              patch.object(service, "transfer_ton", new=AsyncMock(side_effect=["seller-send", "fee-send"])), \
              patch.object(service, "verify_ton_transfer_received", new=AsyncMock(side_effect=["seller-receipt", "fee-receipt"])) as verify, \
              patch("app.ton_service.settings.FEE_WALLET", "0:" + "5" * 64), \
              patch("app.ton_service.addresses_equal", return_value=True), \
              patch("app.ton_service.asyncio.sleep", new=AsyncMock()):
-            result = await service.execute_atomic_payout(deal, on_step=on_step)
+            result = await service.execute_atomic_payout(deal, on_step=on_step, on_receipt=on_receipt)
 
         self.assertEqual(result, ("nft-send", "seller-send", "fee-send"))
         self.assertEqual(verify.await_count, 2)
         self.assertEqual(verify.await_args_list[0].args[0], deal["seller_wallet"])
         self.assertEqual(verify.await_args_list[1].args[1], Decimal("0.5"))
         self.assertEqual([call.args[0] for call in on_step.await_args_list], ["nft", "seller", "fee"])
+        self.assertEqual([call.args for call in on_receipt.await_args_list], [("nft", "nft-receipt"), ("seller", "seller-receipt"), ("fee", "fee-receipt")])
 
     async def test_seller_payment_is_paused_until_buyer_owns_nft(self):
         from app.ton_service import TonService
@@ -48,7 +50,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "fee_ton": "0",
         }
         with patch.object(service, "transfer_nft", new=AsyncMock(return_value="nft-hash")), \
-             patch.object(service, "get_nft_info", new=AsyncMock(return_value={"owner_address": "seller"})), \
+             patch.object(service, "verify_nft_transfer_received", new=AsyncMock(side_effect=RuntimeError("buyer ownership is not confirmed"))), \
              patch.object(service, "transfer_ton", new=AsyncMock()) as ton_send, \
              patch("app.ton_service.addresses_equal", return_value=False), \
              patch("app.ton_service.asyncio.sleep", new=AsyncMock()):
@@ -106,26 +108,27 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         async def record_submission(code, tx_hash):
             events.append(("record", code, tx_hash))
 
-        async def get_nft_info(_nft):
+        async def verify_nft_transfer_received(*args, **kwargs):
             events.append(("owner_check",))
-            return {"owner_address": "buyer"}
+            return "recipient-receipt-hash"
 
         with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_wallet_payouts_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_wallet_payout_jobs", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_wallet_nft_payout", new=AsyncMock(return_value=deal)), \
              patch.object(worker.db, "record_wallet_nft_submission", new=AsyncMock(side_effect=record_submission)) as record, \
              patch.object(worker.db, "mark_wallet_nft_sent", new=AsyncMock(return_value={**deal, "payout_state": "nft_sent"})) as mark_sent, \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
              patch.object(worker.ton_service, "transfer_nft", new=AsyncMock(return_value="submitted-nft-hash")), \
-             patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(side_effect=get_nft_info)), \
+             patch.object(worker.ton_service, "verify_nft_transfer_received", new=AsyncMock(side_effect=verify_nft_transfer_received)), \
              patch("app.worker.addresses_equal", return_value=True), \
              patch("app.worker.asyncio.sleep", new=AsyncMock()), \
              patch.object(worker, "notify_deal_users", new=AsyncMock()):
             await worker.process_wallet_payout_jobs()
 
         record.assert_awaited_once_with("SD-WALLET1", "submitted-nft-hash")
-        mark_sent.assert_awaited_once_with("SD-WALLET1", "submitted-nft-hash")
+        mark_sent.assert_awaited_once_with("SD-WALLET1", "recipient-receipt-hash")
         self.assertEqual(events, [
             ("record", "SD-WALLET1", "submitted-nft-hash"),
             ("owner_check",),
@@ -170,7 +173,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             "fee_ton": "0.5",
             "payout_state": "pending",
         }
-        async def submit_then_fail_fee(claimed, on_step):
+        async def submit_then_fail_fee(claimed, on_step, on_receipt=None):
             await on_step("nft", "nft-submitted")
             await on_step("seller", "seller-submitted")
             raise RuntimeError("fee transfer outcome unknown")
@@ -223,13 +226,14 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
              patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)) as claim, \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=True)), \
              patch.object(worker.ton_service, "transfer_nft", new=AsyncMock(return_value="refund-hash")) as send, \
              patch.object(worker.db, "record_nft_refund_submission", new=AsyncMock()) as record, \
              patch.object(worker.asyncio, "sleep", new=AsyncMock()), \
-             patch.object(worker.ton_service, "get_nft_info", new=AsyncMock(return_value={"owner_address": "seller"})), \
+             patch.object(worker.ton_service, "verify_nft_transfer_received", new=AsyncMock(return_value="seller-receipt-hash")), \
              patch.object(worker.db, "mark_nft_returned", new=AsyncMock(return_value=returned)) as finish, \
              patch.object(worker.db, "mark_refund_manual_review", new=AsyncMock()) as review, \
              patch.object(worker, "notify_deal_users", new=AsyncMock()):
@@ -239,7 +243,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         claim.assert_awaited_once_with("SD-ABC123")
         send.assert_awaited_once_with("nft", "seller")
         record.assert_awaited_once_with("SD-ABC123", "refund-hash")
-        finish.assert_awaited_once_with("SD-ABC123", "refund-hash")
+        finish.assert_awaited_once_with("SD-ABC123", "refund-hash", "seller-receipt-hash")
         review.assert_not_awaited()
 
     async def test_refund_requires_both_custody_and_payout_opt_in(self):
@@ -247,7 +251,8 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(custody=custody, payout=payout), \
                  patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", custody), \
                  patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", payout), \
-                 patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
+                 patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()), \
+             patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
                  patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
                 await worker.process_nft_refund_jobs()
             jobs.assert_not_awaited()
@@ -258,6 +263,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
              patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
              patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()), \
              patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock(return_value=[deal])), \
              patch.object(worker.db, "claim_nft_refund_job", new=AsyncMock(return_value=deal)), \
              patch.object(worker.ton_service, "is_nft_owned_by_escrow", new=AsyncMock(return_value=False)), \
@@ -340,6 +346,76 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(worker.settings, "TON_NETWORK", "testnet"), patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True):
             self.assertTrue(worker.chain_payout_automation_enabled())
+
+
+    async def test_restarted_worker_never_rebroadcasts_a_partially_submitted_payout(self):
+        # A persisted in-flight step means a prior worker may already have
+        # broadcast a transaction. Recovery must quarantine/reconcile, not resend.
+        for state in ("sending", "nft_sent", "seller_paid", "fee_paid", "manual_review"):
+            with self.subTest(payout_state=state), \
+                 patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+                 patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+                 patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+                 patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()) as stale, \
+                 patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(
+                     return_value=[{"deal_code": "SD-RESTART1", "payout_state": state}]
+                 )), \
+                 patch.object(worker.db, "claim_chain_payout", new=AsyncMock()) as claim, \
+                 patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock()) as send:
+                await worker.process_chain_payout_jobs()
+
+            stale.assert_awaited_once_with(stale_minutes=5)
+            claim.assert_not_awaited()
+            send.assert_not_awaited()
+
+    async def test_concurrent_or_repeated_worker_scan_does_not_send_when_claim_is_lost(self):
+        deal = {
+            "deal_code": "SD-DUPLICATE1",
+            "payout_state": "pending",
+            "buyer_wallet": "buyer",
+            "seller_wallet": "seller",
+            "nft_address": "nft",
+            "price_ton": "10",
+            "fee_ton": "0.5",
+        }
+        with patch.object(worker.settings, "TON_NETWORK", "testnet"), \
+             patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", True), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", True), \
+             patch.object(worker.db, "mark_stale_chain_payouts_for_review", new=AsyncMock()), \
+             patch.object(worker.db, "list_chain_payouts_for_review", new=AsyncMock(return_value=[deal])), \
+             patch.object(worker.db, "claim_chain_payout", new=AsyncMock(return_value=None)) as claim, \
+             patch.object(worker.ton_service, "execute_atomic_payout", new=AsyncMock()) as send, \
+             patch.object(worker, "notify_deal_users", new=AsyncMock()):
+            await worker.process_chain_payout_jobs()
+            await worker.process_chain_payout_jobs()
+
+        self.assertEqual(claim.await_count, 2)
+        send.assert_not_awaited()
+
+
+    async def test_stale_refunds_are_quarantined_even_when_automation_is_disabled(self):
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", False), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", False), \
+             patch.object(worker.db, "mark_stale_nft_refunds_for_review", new=AsyncMock()) as stale, \
+             patch.object(worker.db, "list_pending_nft_refunds", new=AsyncMock()) as jobs, \
+             patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
+            await worker.process_nft_refund_jobs()
+
+        stale.assert_awaited_once_with(stale_minutes=5)
+        jobs.assert_not_awaited()
+        send.assert_not_awaited()
+
+    async def test_stale_internal_wallet_payouts_are_quarantined_even_when_automation_is_disabled(self):
+        with patch.object(worker.settings, "WALLET_CUSTODY_ENABLED", False), \
+             patch.object(worker.settings, "PAYOUT_AUTOMATION_ENABLED", False), \
+             patch.object(worker.db, "mark_stale_wallet_payouts_for_review", new=AsyncMock()) as stale, \
+             patch.object(worker.db, "list_wallet_payout_jobs", new=AsyncMock()) as jobs, \
+             patch.object(worker.ton_service, "transfer_nft", new=AsyncMock()) as send:
+            await worker.process_wallet_payout_jobs()
+
+        stale.assert_awaited_once_with(stale_minutes=5)
+        jobs.assert_not_awaited()
+        send.assert_not_awaited()
 
 
 if __name__ == "__main__":

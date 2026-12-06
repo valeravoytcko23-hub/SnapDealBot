@@ -8,6 +8,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import asyncpg
 from tonutils.utils import Address
 from app.config import settings
+from app.ton_service import normalize_ton_hash
 
 
 class Database:
@@ -563,6 +564,29 @@ class Database:
                     f"Cannot persist {step} payout step for {deal_code}: unexpected payout state"
                 )
 
+    async def record_chain_payout_receipt(
+        self, deal_code: str, step: str, receipt_hash: str
+    ) -> None:
+        """Persist recipient-side finalized evidence separately from the sender submission hash."""
+        columns = {
+            "nft": "nft_payout_receipt_tx",
+            "seller": "ton_payout_receipt_tx",
+            "fee": "fee_payout_receipt_tx",
+        }
+        if step not in columns or not isinstance(receipt_hash, str) or not receipt_hash.strip():
+            raise ValueError("Invalid chain payout receipt")
+        column = columns[step]
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                f"UPDATE deals SET {column}=$2, updated_at=NOW() "
+                "WHERE deal_code=$1 AND status='paid' AND payment_source='chain' "
+                "AND payout_state IN ('nft_sent','seller_paid','fee_paid','manual_review')",
+                deal_code.upper(), receipt_hash.strip(),
+            )
+            if not result.endswith(" 1"):
+                raise RuntimeError(f"Cannot persist {step} recipient receipt for {deal_code}")
+
     async def mark_chain_payout_manual_review(self, deal_code: str, error: str) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -600,7 +624,8 @@ class Database:
             rows = await conn.fetch(
                 """
                 SELECT deal_code, buyer_wallet, seller_wallet, nft_address, price_ton, fee_ton,
-                       payout_state, payout_error, nft_payout_tx, ton_payout_tx, fee_payout_tx, updated_at
+                       payout_state, payout_error, nft_payout_tx, ton_payout_tx, fee_payout_tx,
+                       nft_payout_receipt_tx, ton_payout_receipt_tx, fee_payout_receipt_tx, updated_at
                 FROM deals
                 WHERE status = 'paid' AND payment_source = 'chain'
                   AND payout_state IN ('pending', 'sending', 'nft_sent', 'seller_paid', 'fee_paid', 'manual_review')
@@ -640,6 +665,12 @@ class Database:
                       AND NULLIF(nft_payout_tx, '') IS NOT NULL
                       AND NULLIF(ton_payout_tx, '') IS NOT NULL
                       AND (fee_payout_tx = 'skipped' OR NULLIF(fee_payout_tx, '') IS NOT NULL)
+                      AND NULLIF(nft_payout_receipt_tx, '') IS NOT NULL
+                      AND NULLIF(ton_payout_receipt_tx, '') IS NOT NULL
+                      AND (
+                        (fee_payout_tx = 'skipped' AND fee_payout_receipt_tx = 'skipped')
+                        OR (fee_payout_tx <> 'skipped' AND NULLIF(fee_payout_receipt_tx, '') IS NOT NULL)
+                      )
                     RETURNING *;
                     """,
                     deal_code.upper(),
@@ -658,6 +689,75 @@ class Database:
                         )
                 return deal
 
+
+    async def admin_complete_chain_payout_reconciliation(
+        self, deal_code: str, nft_receipt: str, seller_receipt: str,
+        fee_receipt: str, admin_id: int
+    ) -> dict | None:
+        """Atomically settle a quarantined payout from independently verified recipient receipts."""
+        if not all(isinstance(value, str) and value.strip() for value in (
+            nft_receipt, seller_receipt, fee_receipt
+        )):
+            raise ValueError("All required recipient receipts must be verified")
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE""",
+                    deal_code.upper(),
+                )
+                if not row:
+                    return None
+                deal = dict(row)
+                if (
+                    deal.get("status") != "paid"
+                    or deal.get("payment_source") != "chain"
+                    or deal.get("payout_state") not in (
+                        "sending", "nft_sent", "seller_paid", "fee_paid", "manual_review"
+                    )
+                ):
+                    return None
+                fee_amount = Decimal(str(deal["fee_ton"]))
+                if fee_amount > 0 and fee_receipt == "skipped":
+                    raise ValueError("Fee receipt is required for a fee-bearing payout")
+                if fee_amount == 0 and fee_receipt != "skipped":
+                    raise ValueError("Zero-fee payout must use the skipped fee receipt marker")
+                updated = await conn.fetchrow(
+                    """
+                    UPDATE deals SET
+                        nft_payout_receipt_tx=$2,
+                        ton_payout_receipt_tx=$3,
+                        fee_payout_receipt_tx=$4,
+                        status='completed', payout_state='completed',
+                        payout_error=NULL, payout_reviewed_by=$5, updated_at=NOW()
+                    WHERE deal_code=$1 AND status='paid' AND payment_source='chain'
+                    RETURNING *;
+                    """,
+                    deal_code.upper(), nft_receipt.strip(), seller_receipt.strip(),
+                    fee_receipt.strip(), admin_id,
+                )
+                if not updated:
+                    return None
+                result = dict(updated)
+                for user_id in (result.get("seller_id"), result.get("buyer_id")):
+                    if user_id:
+                        await conn.execute(
+                            "UPDATE users SET deals_completed=deals_completed+1 WHERE id=$1",
+                            user_id,
+                        )
+                await conn.execute(
+                    "INSERT INTO users(id) VALUES($1) ON CONFLICT(id) DO NOTHING",
+                    admin_id,
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(
+                           admin_user_id, action, target_type, target_id, details
+                       ) VALUES($1, 'chain_payout_reconcile', 'deal', $2,
+                                jsonb_build_object('reason', $3::text))""",
+                    admin_id, deal_code.upper(),
+                    f"NFT receipt={nft_receipt}; seller receipt={seller_receipt}; fee receipt={fee_receipt}",
+                )
+                return result
 
     async def reserve_wallet_deal_payment(self, deal_code: str, buyer_id: int) -> dict:
         assert self.pool is not None
@@ -718,7 +818,7 @@ class Database:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE deals SET nft_payout_tx=$2,payout_state='nft_sent',updated_at=NOW()
+                """UPDATE deals SET nft_payout_receipt_tx=$2,payout_state='nft_sent',updated_at=NOW()
                    WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
                      AND payout_state='nft_sending' RETURNING *""", deal_code.upper(), tx_hash
             )
@@ -748,6 +848,32 @@ class Database:
                      AND payout_state='nft_sending'""",
                 deal_code.upper(), error[:1000]
             )
+
+    async def mark_stale_wallet_payouts_for_review(self, stale_minutes: int = 5) -> int:
+        """Quarantine interrupted internal-wallet NFT broadcasts instead of retrying them."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE deals
+                SET payout_state='manual_review',
+                    payout_error=COALESCE(
+                        payout_error,
+                        CASE
+                            WHEN NULLIF(nft_payout_tx, '') IS NULL
+                            THEN 'Worker stopped during internal-wallet NFT payout; reconcile chain ownership before any retry'
+                            ELSE 'Worker stopped after internal-wallet NFT submission; reconcile transaction: ' || nft_payout_tx
+                        END
+                    ),
+                    updated_at=NOW()
+                WHERE status='paid' AND payment_source='wallet'
+                  AND payout_state='nft_sending'
+                  AND updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                """,
+                max(1, min(int(stale_minutes), 60)),
+            )
+            return int(result.rsplit(" ", 1)[-1])
+
 
     async def settle_wallet_deal(self, deal_code: str) -> dict | None:
         assert self.pool is not None
@@ -850,15 +976,15 @@ class Database:
                 "updated_at":r["updated_at"].isoformat()
             } for r in rows]
 
-    async def admin_confirm_wallet_nft_sent(self, deal_code: str, tx_hash: str, admin_id: int) -> None:
+    async def admin_confirm_wallet_nft_sent(self, deal_code: str, receipt_hash: str, admin_id: int) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE deals SET nft_payout_tx=$2,payout_state='nft_sent',
+                """UPDATE deals SET nft_payout_receipt_tx=$2,payout_state='nft_sent',
                    payout_reviewed_by=$3,payout_error=NULL,updated_at=NOW()
                    WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
                      AND payout_state IN ('nft_sending','manual_review')
-                   RETURNING deal_code""", deal_code.upper(), tx_hash, admin_id
+                   RETURNING deal_code""", deal_code.upper(), receipt_hash, admin_id
             )
             if not row:
                 raise ValueError("Сделка не найдена или не ожидает ручной сверки")
@@ -920,12 +1046,37 @@ class Database:
                 deal_code.upper(), error[:1000],
             )
 
+    async def mark_stale_nft_refunds_for_review(self, stale_minutes: int = 5) -> int:
+        """Quarantine refunds interrupted during a possible NFT broadcast; never requeue them."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE deals
+                SET status='refund_review',
+                    payout_error=COALESCE(
+                        payout_error,
+                        CASE
+                            WHEN NULLIF(refund_tx, '') IS NULL
+                            THEN 'Worker stopped during NFT refund; reconcile escrow and seller ownership before any retry'
+                            ELSE 'Worker stopped after NFT refund submission; reconcile transaction: ' || refund_tx
+                        END
+                    ),
+                    updated_at=NOW()
+                WHERE status='refund_processing'
+                  AND updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                """,
+                max(1, min(int(stale_minutes), 60)),
+            )
+            return int(result.rsplit(" ", 1)[-1])
+
+
     async def list_refunds_for_review(self, limit: int = 100) -> list[dict]:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """
-                SELECT deal_code, seller_wallet, nft_address, status, refund_tx, payout_error, updated_at
+                SELECT deal_code, seller_wallet, nft_address, status, refund_tx, refund_receipt_tx, payout_error, updated_at
                 FROM deals WHERE status IN ('refund_requested', 'refund_processing', 'refund_review')
                 ORDER BY updated_at ASC LIMIT $1;
                 """,
@@ -933,18 +1084,54 @@ class Database:
             )
             return [dict(row) for row in rows]
 
-    async def mark_nft_returned(self, deal_code: str, refund_tx: str) -> dict | None:
+    async def mark_nft_returned(
+        self, deal_code: str, refund_tx: str, receipt_hash: str | None = None
+    ) -> dict | None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                UPDATE deals SET status = 'refunded', refund_tx = $2, payout_error = NULL, updated_at = NOW()
+                UPDATE deals SET status = 'refunded', refund_tx = $2,
+                    refund_receipt_tx = $3, payout_error = NULL, updated_at = NOW()
                 WHERE deal_code = $1 AND status = 'refund_processing'
                 RETURNING *;
                 """,
-                deal_code.upper(), refund_tx,
+                deal_code.upper(), refund_tx, receipt_hash,
             )
             return dict(row) if row else None
+
+    async def admin_reconcile_nft_refund(
+        self, deal_code: str, receipt_hash: str, admin_id: int
+    ) -> dict | None:
+        """Finalize a quarantined refund only after the caller verifies a recipient-side receipt."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    UPDATE deals SET status='refunded', refund_receipt_tx=$2,
+                        payout_reviewed_by=$3, payout_error=NULL, updated_at=NOW()
+                    WHERE deal_code=$1 AND status='refund_review'
+                      AND NULLIF(seller_wallet, '') IS NOT NULL
+                      AND NULLIF(nft_address, '') IS NOT NULL
+                    RETURNING *;
+                    """,
+                    deal_code.upper(), receipt_hash, admin_id,
+                )
+                if not row:
+                    return None
+                await conn.execute(
+                    "INSERT INTO users(id) VALUES($1) ON CONFLICT(id) DO NOTHING",
+                    admin_id,
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(
+                           admin_user_id, action, target_type, target_id, details
+                       ) VALUES($1, 'nft_refund_reconcile', 'deal', $2,
+                                jsonb_build_object('reason', $3::text))""",
+                    admin_id, deal_code.upper(), "verified recipient receipt: " + receipt_hash,
+                )
+                return dict(row)
 
     async def cancel_deal_by_user(self, deal_code: str, user_id: int) -> dict:
         assert self.pool is not None
@@ -1014,7 +1201,7 @@ class Database:
     ) -> bool:
         """Persist raw chain evidence once; never apply financial effects here."""
         assert self.pool is not None
-        tx_hash = str(transaction["hash"]).lower()
+        tx_hash = normalize_ton_hash(transaction["hash"])
         tx_lt = int(transaction["lt"])
         async with self.pool.acquire() as conn:
             result = await conn.execute(
@@ -1048,7 +1235,7 @@ class Database:
                     trace_review_reason=$7
                 WHERE network=$1 AND account=$2 AND transaction_hash=$3
                 """,
-                network.lower(), account, transaction_hash.lower(),
+                network.lower(), account, normalize_ton_hash(transaction_hash),
                 json.dumps(trace, default=str), json.dumps(finality, default=str),
                 bool(is_finalized), reason,
             )
@@ -1068,7 +1255,7 @@ class Database:
                     nft_owner_review_reason=$6
                 WHERE network=$1 AND account=$2 AND transaction_hash=$3
                 """,
-                network.lower(), account, transaction_hash.lower(),
+                network.lower(), account, normalize_ton_hash(transaction_hash),
                 current_owner, bool(verified), reason,
             )
 
@@ -1106,7 +1293,7 @@ class Database:
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     FOR UPDATE
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                 )
                 if not row or not row["decoded_candidate"]:
                     return None
@@ -1199,11 +1386,11 @@ class Database:
                         deal_match_reason=$6
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                     deal_code, status, reason,
                 )
                 return {
-                    "transaction_hash": transaction_hash.lower(),
+                    "transaction_hash": normalize_ton_hash(transaction_hash),
                     "matched_deal_code": deal_code,
                     "deal_match_status": status,
                     "deal_match_reason": reason,
@@ -1218,7 +1405,7 @@ class Database:
                 FROM ton_transaction_inbox
                 WHERE network=$1 AND account=$2 AND transaction_hash=$3
                 """,
-                network.lower(), account, transaction_hash.lower(),
+                network.lower(), account, normalize_ton_hash(transaction_hash),
             )
             if not row:
                 return None
@@ -1239,7 +1426,7 @@ class Database:
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     FOR UPDATE
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                 )
                 if not evidence or evidence["trace_is_finalized"] is not True:
                     return None
@@ -1257,7 +1444,7 @@ class Database:
                 if not deal:
                     return None
                 deal = dict(deal)
-                tx_hash = str(evidence["transaction_hash"]).lower()
+                tx_hash = normalize_ton_hash(evidence["transaction_hash"])
                 if await conn.fetchval("SELECT 1 FROM transactions_log WHERE tx_hash=$1", tx_hash):
                     return None
 
@@ -1425,7 +1612,7 @@ class Database:
                     SELECT 1 FROM ton_transaction_inbox
                     WHERE network=$1 AND account=$2 AND transaction_hash=$3
                     """,
-                    network.lower(), account, transaction_hash.lower(),
+                    network.lower(), account, normalize_ton_hash(transaction_hash),
                 )
                 if not exists:
                     raise RuntimeError("Cannot advance TON transaction cursor before persisting evidence")
@@ -1442,7 +1629,7 @@ class Database:
                         END,
                         updated_at=NOW()
                     """,
-                    network.lower(), account, int(transaction_lt), transaction_hash.lower(),
+                    network.lower(), account, int(transaction_lt), normalize_ton_hash(transaction_hash),
                 )
 
     async def get_ton_event_cursor(self, network: str, account: str) -> int | None:

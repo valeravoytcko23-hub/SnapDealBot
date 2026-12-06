@@ -373,8 +373,11 @@ class WalletService:
             pending = await conn.fetchrow(
                 """SELECT
                     (SELECT COUNT(*) FROM wallet_withdrawals WHERE status IN ('processing','manual_review')) AS withdrawals,
-                    (SELECT COUNT(*) FROM deals WHERE payout_state IN ('nft_sending','manual_review')) AS deal_payouts,
-                    (SELECT COUNT(*) FROM deals WHERE status='refund_requested') AS nft_refunds"""
+                    (SELECT COUNT(*) FROM deals
+                     WHERE status='paid'
+                       AND payout_state IN ('sending','nft_sent','seller_paid','fee_paid','nft_sending','manual_review')) AS deal_payouts,
+                    (SELECT COUNT(*) FROM deals
+                     WHERE status IN ('refund_requested','refund_processing','refund_review')) AS nft_refunds"""
             )
             mismatches = [{
                 "user_id": r["user_id"], "available_ton": str(r["available_ton"]),
@@ -440,8 +443,20 @@ class WalletService:
             )
             return [{"id":r["id"],"user_id":r["user_id"],"username":r["username"],"amount_ton":str(r["amount_ton"]),
                      "destination_wallet":r["destination_wallet"],"status":r["status"],
+                     "payout_tx":r["payout_tx"],"payout_receipt_tx":r["payout_receipt_tx"],
                      "approval_count":r["approval_count"],"approving_admin_ids":r["approving_admin_ids"],
                      "created_at":r["created_at"].isoformat()} for r in rows]
+
+    async def get_withdrawal_for_reconciliation(self, withdrawal_id: int) -> dict | None:
+        """Read the immutable payment intent needed for recipient-side chain verification."""
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """SELECT id, user_id, amount_ton, destination_wallet, status
+                   FROM wallet_withdrawals WHERE id=$1""",
+                withdrawal_id,
+            )
+            return dict(row) if row else None
 
     async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> dict:
         pool = self._pool()
@@ -605,7 +620,7 @@ class WalletService:
                 if not allowed:
                     raise ValueError("Заявка не ожидает ручного подтверждения выплаты")
                 await conn.execute(
-                    "UPDATE wallet_withdrawals SET status='paid',payout_tx=$2,reviewed_by=COALESCE($3,reviewed_by),updated_at=NOW() WHERE id=$1",
+                    "UPDATE wallet_withdrawals SET status='paid',payout_receipt_tx=$2,reviewed_by=COALESCE($3,reviewed_by),updated_at=NOW() WHERE id=$1",
                     withdrawal_id, tx_hash.strip(), admin_id
                 )
                 await conn.execute("UPDATE wallet_accounts SET locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", row["user_id"], row["amount_ton"])

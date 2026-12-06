@@ -18,7 +18,7 @@ jobs:
       - name: Compile application
         run: python -m compileall -q app
       - name: Check undefined Python names
-        run: python -m pyflakes app tests
+        run: python -m pyflakes app scripts tests
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
@@ -53,7 +53,29 @@ jobs:
         env:
           PGPASSWORD: snapdeal-ci-password
         run: psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -f schema.sql
-      - name: Verify schema bootstrap is idempotent
+      - name: Seed historical case-folded Base64 TON hash
         env:
           PGPASSWORD: snapdeal-ci-password
-        run: psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -f schema.sql
+        run: |
+          psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -c "INSERT INTO ton_transaction_inbox(network,account,transaction_hash,transaction_lt,raw_transaction,status) VALUES('testnet','0:0000000000000000000000000000000000000000000000000000000000000000',lower('mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg='),999,jsonb_build_object('hash','mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg='),'pending_review')"
+          psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -c "INSERT INTO ton_transaction_checkpoints(network,account,last_lt,last_transaction_hash) VALUES('testnet','0:0000000000000000000000000000000000000000000000000000000000000000',999,lower('mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg='))"
+      - name: Verify schema bootstrap is idempotent and repairs historical hashes
+        env:
+          PGPASSWORD: snapdeal-ci-password
+        run: |
+          psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -f schema.sql
+          expected='mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg='
+          actual=$(psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -Atc "SELECT transaction_hash FROM ton_transaction_inbox WHERE network='testnet' AND transaction_lt=999")
+          checkpoint=$(psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -Atc "SELECT last_transaction_hash FROM ton_transaction_checkpoints WHERE network='testnet' AND last_lt=999")
+          test "$actual" = "$expected"
+          test "$checkpoint" = "$expected"
+
+  ton-testnet-readonly-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Read public TON Testnet sample (GET only)
+        run: python scripts/ton_testnet_public_smoke.py

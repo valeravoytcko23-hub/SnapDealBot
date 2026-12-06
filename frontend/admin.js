@@ -118,27 +118,34 @@
         controls += action("Отклонить", "reject-withdrawal", x.id, "danger");
       }
       if (["approved", "manual_review"].includes(x.status)) {
-        controls += action("Сверить TX", "mark-withdrawal-paid", x.id);
+        controls += action("Проверить TON receipt", "mark-withdrawal-paid", x.id);
       }
       return '<article class="item"><div><b>Вывод #' + esc(x.id) + ' · ' +
         money(x.amount_ton) + '</b><small>' + esc(x.destination_wallet) +
         '</small><small>Статус: ' + esc(x.status) + ' · Создан: ' +
-        esc(x.created_at || "—") + '</small><small>' + esc(x.review_note || "") +
+        esc(x.created_at || "—") + '</small><small>TX отправки: ' + esc(x.payout_tx || "—") +
+        ' · receipt: ' + esc(x.payout_receipt_tx || "—") + '</small><small>' + esc(x.review_note || "") +
         '</small></div><div class="item-side"><span class="status-pill">' +
         esc(x.status) + '</span><div class="item-actions">' + controls +
         '</div></div></article>';
     });
-    rows("chain-payouts", cp.payouts, x =>
-      '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
-      esc(x.payout_state) + '</b><small>' + esc(x.payout_error || "") +
-      '</small><small>NFT ' + esc(x.nft_payout_tx || "—") +
-      ' · TON ' + esc(x.ton_payout_tx || "—") +
-      ' · fee ' + esc(x.fee_payout_tx || "—") +
-      '</small></div><strong>' + money(x.price_ton) + '</strong></article>'
-    );
+    rows("chain-payouts", cp.payouts, x => {
+      const canReconcile = ["sending", "nft_sent", "seller_paid", "fee_paid", "manual_review"].includes(x.payout_state);
+      const controls = canReconcile ? action("Сверить все receipts", "reconcile-chain-payout", x.deal_code) : "";
+      return '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
+        esc(x.payout_state) + '</b><small>' + esc(x.payout_error || "") +
+        '</small><small>NFT send ' + esc(x.nft_payout_tx || "—") +
+        ' · seller send ' + esc(x.ton_payout_tx || "—") +
+        ' · fee send ' + esc(x.fee_payout_tx || "—") +
+        '</small><small>NFT receipt ' + esc(x.nft_payout_receipt_tx || "—") +
+        ' · seller receipt ' + esc(x.ton_payout_receipt_tx || "—") +
+        ' · fee receipt ' + esc(x.fee_payout_receipt_tx || "—") +
+        '</small></div><div class="item-side"><strong>' + money(x.price_ton) +
+        '</strong><div class="item-actions">' + controls + '</div></div></article>';
+    });
     rows("wallet-payouts", wp.payouts, x => {
       const canReconcile = ["nft_sending", "manual_review"].includes(x.payout_state);
-      const controls = canReconcile ? action("Внести TX для сверки", "confirm-wallet-payout", x.deal_code) : "";
+      const controls = canReconcile ? action("Проверить NFT receipt", "confirm-wallet-payout", x.deal_code) : "";
       return '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
         esc(x.payout_state) + '</b><small>' + esc(x.nft_address) +
         '</small><small>Продавец: ' + esc(x.seller_id || "—") +
@@ -146,12 +153,16 @@
         '</small></div><div class="item-side"><strong>' + money(x.price_ton) +
         '</strong><div class="item-actions">' + controls + '</div></div></article>';
     });
-    rows("refunds", rf.refunds, x =>
-      '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
-      esc(x.status) + '</b><small>' + esc(x.refund_error || "") +
-      '</small><small>TX: ' + esc(x.refund_tx || "—") +
-      '</small></div></article>'
-    );
+    rows("refunds", rf.refunds, x => {
+      const controls = x.status === "refund_review"
+        ? action("Проверить возврат NFT", "reconcile-refund", x.deal_code) : "";
+      return '<article class="item"><div><b>' + esc(x.deal_code) + ' · ' +
+        esc(x.status) + '</b><small>' + esc(x.payout_error || "") +
+        '</small><small>TX отправки: ' + esc(x.refund_tx || "—") +
+        ' · receipt: ' + esc(x.refund_receipt_tx || "—") +
+        '</small></div><div class="item-side"><div class="item-actions">' + controls +
+        '</div></div></article>';
+    });
   }
 
   async function loadDisputes() {
@@ -249,17 +260,21 @@
         "/api/admin/withdrawals/" + encodeURIComponent(id) + (approve ? "/approve" : "/reject"),
         { note: note.trim() }, approve ? "Заявка одобрена" : "Заявка отклонена", "finance");
     } else if (actionName === "mark-withdrawal-paid") {
-      const tx = window.prompt("Вставьте подтверждённый hash транзакции TON:");
-      if (!tx || tx.trim().length < 16) return toast("Hash транзакции должен содержать не менее 16 символов");
       await runAction(button, actionName + id,
         "/api/admin/withdrawals/" + encodeURIComponent(id) + "/paid",
-        { tx_hash: tx.trim() }, "TX передан на сверку", "finance");
+        null, "Получение TON подтверждено в сети", "finance");
     } else if (actionName === "confirm-wallet-payout") {
-      const tx = window.prompt("Вставьте hash NFT-транзакции, подтверждённой в обозревателе:");
-      if (!tx || tx.trim().length < 8) return toast("Нужен hash транзакции");
       await runAction(button, actionName + id,
         "/api/admin/payouts/" + encodeURIComponent(id) + "/confirm-nft-sent",
-        { tx_hash: tx.trim() }, "Транзакция передана на сверку", "finance");
+        null, "NFT receipt подтверждён в сети", "finance");
+    } else if (actionName === "reconcile-chain-payout") {
+      await runAction(button, actionName + id,
+        "/api/admin/chain-payouts/" + encodeURIComponent(id) + "/reconcile",
+        null, "Все выплаты подтверждены on-chain", "finance");
+    } else if (actionName === "reconcile-refund") {
+      await runAction(button, actionName + id,
+        "/api/admin/refunds/" + encodeURIComponent(id) + "/reconcile",
+        null, "Возврат NFT подтверждён on-chain", "finance");
     } else if (actionName === "dispute-messages") {
       try {
         const { messages = [] } = await api("/api/admin/disputes/" + encodeURIComponent(id) + "/messages");

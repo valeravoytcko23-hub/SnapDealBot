@@ -42,6 +42,10 @@ CREATE TABLE IF NOT EXISTS deals (
     ton_payout_tx TEXT,
     fee_payout_tx TEXT,
     refund_tx TEXT,
+    nft_payout_receipt_tx TEXT,
+    ton_payout_receipt_tx TEXT,
+    fee_payout_receipt_tx TEXT,
+    refund_receipt_tx TEXT,
 
     step_expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -134,6 +138,7 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
     status VARCHAR(24) NOT NULL DEFAULT 'pending_review'
       CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review')),
     payout_tx TEXT UNIQUE,
+    payout_receipt_tx TEXT,
     reviewed_by BIGINT REFERENCES users(id),
     review_note TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -163,6 +168,7 @@ BEGIN
         ALTER TABLE wallet_withdrawals VALIDATE CONSTRAINT wallet_withdrawals_status_check;
     END IF;
 END $$;
+ALTER TABLE wallet_withdrawals ADD COLUMN IF NOT EXISTS payout_receipt_tx TEXT;
 CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status ON wallet_withdrawals(status, created_at);
 
 CREATE TABLE IF NOT EXISTS wallet_ledger (
@@ -203,6 +209,10 @@ CREATE TABLE IF NOT EXISTS referral_rewards (
 
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS payment_source VARCHAR(16) NOT NULL DEFAULT 'chain';
 ALTER TABLE deals ADD COLUMN IF NOT EXISTS payout_state VARCHAR(24) NOT NULL DEFAULT 'none';
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS nft_payout_receipt_tx TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS ton_payout_receipt_tx TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS fee_payout_receipt_tx TEXT;
+ALTER TABLE deals ADD COLUMN IF NOT EXISTS refund_receipt_tx TEXT;
 
 CREATE TABLE IF NOT EXISTS wallet_platform_account (
     id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -413,3 +423,48 @@ CREATE INDEX IF NOT EXISTS idx_withdrawal_approvals_withdrawal
     ON wallet_withdrawal_approvals(withdrawal_id, created_at);
 
 ALTER TABLE wallet_withdrawal_approvals ADD COLUMN IF NOT EXISTS tx_hash TEXT;
+
+-- Restore the original case of historical Base64 TON hashes. Earlier versions
+-- lowercased every hash even though Base64 TON hashes are case-sensitive.
+-- Hex hashes remain normalized to lowercase. Ambiguous collisions are left
+-- untouched for manual reconciliation rather than violating the inbox key.
+WITH candidates AS (
+    SELECT id, network, account,
+           CASE
+             WHEN length(CASE WHEN left(raw_transaction->>'hash', 2) = '0x'
+                               THEN substr(raw_transaction->>'hash', 3)
+                               ELSE raw_transaction->>'hash' END) = 64
+              AND translate(lower(CASE WHEN left(raw_transaction->>'hash', 2) = '0x'
+                                      THEN substr(raw_transaction->>'hash', 3)
+                                      ELSE raw_transaction->>'hash' END),
+                            '0123456789abcdef', '') = ''
+               THEN lower(CASE WHEN left(raw_transaction->>'hash', 2) = '0x'
+                               THEN substr(raw_transaction->>'hash', 3)
+                               ELSE raw_transaction->>'hash' END)
+             ELSE raw_transaction->>'hash'
+           END AS canonical_hash
+    FROM ton_transaction_inbox
+    WHERE COALESCE(raw_transaction->>'hash', '') <> ''
+), safe_candidates AS (
+    SELECT c.*
+    FROM candidates c
+    WHERE NOT EXISTS (
+        SELECT 1 FROM ton_transaction_inbox other
+        WHERE other.network=c.network AND other.account=c.account
+          AND other.transaction_hash=c.canonical_hash AND other.id<>c.id
+    )
+)
+UPDATE ton_transaction_inbox inbox
+SET transaction_hash=safe.canonical_hash
+FROM safe_candidates safe
+WHERE inbox.id=safe.id
+  AND inbox.transaction_hash IS DISTINCT FROM safe.canonical_hash;
+
+-- Keep the durable scanner checkpoint aligned with the repaired inbox key.
+UPDATE ton_transaction_checkpoints checkpoint
+SET last_transaction_hash=inbox.transaction_hash
+FROM ton_transaction_inbox inbox
+WHERE checkpoint.network=inbox.network
+  AND checkpoint.account=inbox.account
+  AND checkpoint.last_lt=inbox.transaction_lt
+  AND checkpoint.last_transaction_hash IS DISTINCT FROM inbox.transaction_hash;

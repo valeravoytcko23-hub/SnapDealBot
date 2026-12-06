@@ -13,7 +13,7 @@ The API service and background consumers are intentionally separate:
 2. Provision the `snapdeal-worker` Render Background Worker only after approving its paid Starter plan and copying the existing required environment variables into it.
 3. Deploy the worker first and verify one Telegram poller and one watcher are active.
 4. Only then deploy the API-only web service. Do not run both the old combined application and the new worker concurrently for polling.
-5. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` until the separate Mainnet release checklist is completed.
+5. Keep `TON_NETWORK=testnet`, `WALLET_CUSTODY_ENABLED=false`, and `PAYOUT_AUTOMATION_ENABLED=false` throughout the read-only cutover. Only for a separately approved, supervised Testnet payout rehearsal may both payout flags be enabled on the isolated signing worker after the API cutover, disposable Testnet database, dedicated Testnet mnemonic, and all rehearsal gates are verified. Mainnet signing remains forbidden in this release.
 
 This change does not switch any live service to Mainnet and does not enable payouts.
 
@@ -22,33 +22,33 @@ This change does not switch any live service to Mainnet and does not enable payo
 
 The worker now uses TONAPI account-event pagination by logical time (`after_lt`, ascending order) after its first bootstrap page. Each fully handled event is recorded in `ton_processed_events` and advances `ton_event_checkpoints` in one Postgres transaction. If an event handler raises, the cursor is not advanced and the next worker iteration retries it. Events still marked `in_progress` stop the page so the scanner does not skip an unfinished trace.
 
-Important limitation: the current payment/NFT business decoder still consumes TONAPI's high-level `actions`. TONAPI documents these actions as best-effort UI abstractions that may change and explicitly advises against using them for protocol-critical logic. This checkpoint improves restart recovery and bounded pagination, but it does **not** make payment recognition production-safe. Before Mainnet funds are accepted, replace the action decoder with low-level transaction/message parsing and trace finalization checks, then test replay and reconciliation against controlled Testnet transactions.
+The financial watcher no longer relies on TONAPI high-level event `actions`. It consumes low-level account transactions, decodes only explicitly supported inbound message shapes, verifies finalized traces, and matches exact deal/wallet/amount/NFT evidence before applying an idempotent database transition. This is an integrated application path, not a production approval: TONAPI decoded-field mapping, real transaction fixtures, replay behavior, and all edge cases still require supervised Testnet validation and independent review.
 
 
 ## Low-level TON transaction reader
 
 The worker's TON service now also exposes the low-level TONAPI blockchain account-transactions endpoint. It returns transaction records with raw BOC, transaction status, inbound message fields and logical time. A strict pure decoder recognizes only successful, non-aborted ordinary transactions containing a non-bounced internal native-TON message to the escrow account with the standard text-comment opcode and decoded text.
 
-This decoder is deliberately **not wired to credit balances or mark deals paid yet**. Before doing that, controlled Testnet fixtures must confirm the provider's decoded-body representation and raw BOC parsing for real transfers, bounced transfers, malformed comments, NFT transfers and failed traces. Unknown formats must remain uncredited and go to reconciliation. High-level event actions remain the current legacy path until the raw decoder is fully validated and atomically replaces it.
+The low-level decoder is wired into the verified-candidate pipeline: supported candidates are stored, checked against finalized trace evidence, matched to the exact deal/deposit intent, and then applied through idempotent database methods. The NFT path additionally requires current escrow ownership and seller/deal binding. It uses TONAPI decoded low-level transaction fields; it does not independently parse raw BOCs. Controlled Testnet fixtures must still validate provider field mapping for real transfers, bounced transfers, malformed comments, NFT transfers, and failed traces. Unknown formats fail closed and remain uncredited/unsettled.
 
 
 ## Legacy event decoder safety switch
 
-`TON_HIGH_LEVEL_EVENTS_ENABLED` defaults to `false`. This intentionally pauses financial processing based on TonAPI high-level event actions until the low-level transaction and message decoder has been validated and integrated. It can be enabled only for isolated Testnet experiments; do not enable it on Mainnet. The new low-level reader/decoder is currently an inspection layer and does not credit deposits or mark deals paid.
+`TON_HIGH_LEVEL_EVENTS_ENABLED` defaults to `false` and controls only the legacy high-level event-action consumer. The low-level transaction inbox, strict message decoder, trace verification, candidate matching, and verified database application run independently of that flag. Leave the legacy flag false; enabling it is not required for the low-level Testnet rehearsal and would reintroduce a second event-decoding path.
 
 
 ## Low-level transaction evidence inbox
 
-The worker now polls the escrow account's low-level blockchain transaction endpoint and stores every returned transaction in `ton_transaction_inbox`, keyed by network/account/hash and protected by a second logical-time uniqueness constraint. Raw provider JSON and any strict plain-TON transfer candidate are retained for audit. The transaction cursor advances only after the raw row is present in PostgreSQL.
+The worker now polls the escrow account's low-level blockchain transaction endpoint and stores every returned transaction in `ton_transaction_inbox`, keyed by network/account/hash and protected by a second logical-time uniqueness constraint. Raw provider JSON and any strict plain-TON transfer candidate are retained for audit. The transaction cursor advances only after the raw row is present in PostgreSQL. On a new database with no checkpoint, the first page starts at `after_lt=0` in ascending order and subsequent pages continue from the last committed logical time; this avoids silently skipping older escrow transactions when the account history exceeds one page.
 
-Every ingested row starts as `pending_review`. This ingestion path does not credit wallet balances, mark deals paid, or initiate payouts. The decoded candidate is only a parser result; it is not proof of deal intent, sender authorization, sufficient amount, or finalized trace. NFT and complex message bodies remain unclassified until a deterministic low-level decoder and trace validation are implemented.
+Every raw transaction is durably stored before the cursor advances. Unknown or incomplete messages remain `pending_review`; recognized candidates are separately trace-checked and deal-matched. A parser result alone never changes financial state: only the downstream exact-intent match and finalized-trace gate can apply a candidate. Wallet deposits are handled by the idempotent ledger, and deal NFT/payment candidates use atomic verified-settlement methods.
 
 The low-level inbox is now polled independently of the legacy high-level event decoder. The latter remains disabled by default via `TON_HIGH_LEVEL_EVENTS_ENABLED=false`.
 
 
 ### NFT notification recognition (review-only)
 
-A second low-level decoder recognizes the TEP-62 `ownership_assigned` notification opcode (`0x05138d91`) when the inbound message is internal, non-bounced, addressed to escrow, and includes a decoded previous-owner address. It records the NFT item contract (message source) and previous owner as a review candidate only. This is not sufficient to release a deal: the worker must separately verify current on-chain NFT ownership, expected seller/deal binding, finalized trace and replay protection before any state transition. Unrecognized or incomplete NFT message bodies remain unclassified.
+A low-level decoder recognizes the TEP-62 `ownership_assigned` notification opcode (`0x05138d91`) when the inbound message is internal, non-bounced, addressed to escrow, and includes a decoded previous-owner address. The worker separately verifies current NFT ownership, exact seller/deal binding, finalized trace, and replay protection before applying the NFT-deposit transition. Unrecognized or incomplete NFT message bodies remain unclassified and cannot advance a deal.
 
 
 ## Trace finality evidence
@@ -64,7 +64,7 @@ If the trace API is temporarily unavailable after the raw transaction has been d
 
 ## Review-only deal matching
 
-Once the trace is structurally finalized, the worker compares candidate evidence with the deal table but does not update deal state. Native TON payment candidates require the deal code in the comment, the registered buyer wallet as sender, the escrow address as recipient, the deal in `nft_deposited`, and an exact nanotons match to `total_buyer_ton`. NFT candidates require a finalized trace, a separately verified current escrow owner, the exact NFT item address, the seller wallet as previous owner, and an `awaiting_nft` deal. Results are stored as `pending`, `matched`, `unmatched`, or `manual_review` in the inbox. A `matched` result is evidence for an authorized settlement workflow only; it does not credit balances, mark a deal paid, or initiate a payout.
+Once the trace is structurally finalized, the worker matches candidates against the deal table. Native TON payment candidates require the deal code in the comment, the registered buyer wallet as sender, the escrow address as recipient, the deal in `nft_deposited`, and an exact nanotons match to `total_buyer_ton`. NFT candidates require a finalized trace, separately verified current escrow ownership, the exact NFT item address, the seller wallet as previous owner, and an `awaiting_nft` deal. A successful exact match is applied through an idempotent database transition in the same processing flow; unmatched or ambiguous evidence stays pending or enters manual review. These deposit transitions do not themselves authorize outgoing payouts.
 
 ## Independent NFT owner verification
 
@@ -85,7 +85,7 @@ The code now has explicit switches for a controlled handoff:
 - `API_BACKGROUND_TASKS_ENABLED=true` (default): existing API behavior remains unchanged.
 - `WORKER_BLOCKCHAIN_WATCHER_ENABLED=false` (default): a newly provisioned worker does not compete with the API watcher until explicitly enabled.
 - `WORKER_TELEGRAM_POLLING_ENABLED=false` (default): the worker does not compete with API Telegram polling until explicitly enabled.
-- The worker loads signing material only when **both** `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. With either flag false it initializes a read-only TON client and never derives a wallet from `ESCROW_MNEMONIC`.
+- The worker loads signing material only when **both** `WALLET_CUSTODY_ENABLED=true` and `PAYOUT_AUTOMATION_ENABLED=true`. With either flag false it initializes a read-only TON client and never derives a wallet from `ESCROW_MNEMONIC`. A signing rehearsal additionally requires `TESTNET_PAYOUT_REHEARSAL_ENABLED=true`, `TON_NETWORK=testnet`, `API_BACKGROUND_TASKS_ENABLED=false`, and both worker consumer flags true; `TESTNET_PAYOUT_REHEARSAL_ENABLED` defaults to false and is not a Mainnet switch.
 
 Safe read-only handoff sequence once a dedicated Render Background Worker is available:
 
@@ -97,3 +97,8 @@ Safe read-only handoff sequence once a dedicated Render Background Worker is ava
 6. Keep `WALLET_CUSTODY_ENABLED=false` and `PAYOUT_AUTOMATION_ENABLED=false` throughout this read-only phase.
 
 **Platform/cost gate:** Render Background Workers require a paid compute plan in the current service setup. This repository change does not create or upgrade a Render service and does not incur a charge. Provisioning the worker is intentionally left as a separate, explicit billing decision. A Testnet payout rehearsal additionally needs separately controlled Testnet wallets, an NFT, a disposable database, and a supervised signing-key configuration; the read-only worker is not authorized to broadcast transactions.
+
+
+## Read-only Testnet preflight gate
+
+Before a supervised rehearsal, run `python scripts/testnet_readonly_preflight.py` in the API/read-only environment with optional `--seller-wallet`, `--buyer-wallet`, and `--nft-address` arguments. It checks the official Testnet TONAPI endpoint, configured public accounts, optional NFT current ownership, and required PostgreSQL tables using GET/SELECT only. It intentionally fails if the API environment contains `ESCROW_MNEMONIC`, if custody/payout automation is enabled, or if the legacy high-level event decoder is enabled. Never run this script in the signing worker and never treat its success as authorization to enable signing. Keep the worker mnemonic isolated to the dedicated worker and keep both payout flags false until the supervised signing rehearsal has a separate approval.

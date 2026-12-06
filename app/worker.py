@@ -113,11 +113,13 @@ async def ingest_low_level_ton_transactions() -> None:
         return
     network = settings.TON_NETWORK.lower()
     cursor = await db.get_ton_transaction_cursor(network, escrow_addr)
+    # Bootstrap from the oldest account transaction, then page forward. Starting
+    # with the latest page would silently skip older pending deposits when the
+    # escrow already has more than 100 transactions.
+    after_lt = cursor if cursor is not None else 0
     transactions = await ton_service.fetch_escrow_transactions(
-        limit=100, after_lt=cursor
+        limit=100, after_lt=after_lt
     )
-    if cursor is None:
-        transactions = list(reversed(transactions))
 
     for transaction in transactions:
         tx_lt = int(transaction["lt"])
@@ -364,9 +366,11 @@ async def process_chain_payout_jobs() -> None:
             continue
         async def persist_payout_step(step: str, tx_hash: str) -> None:
             await db.record_chain_payout_step(deal_code, step, tx_hash)
+        async def persist_payout_receipt(step: str, receipt_hash: str) -> None:
+            await db.record_chain_payout_receipt(deal_code, step, receipt_hash)
         try:
             nft_tx, ton_tx, fee_tx = await ton_service.execute_atomic_payout(
-                claimed, on_step=persist_payout_step
+                claimed, on_step=persist_payout_step, on_receipt=persist_payout_receipt
             )
             completed = await db.complete_deal_payouts(deal_code, nft_tx, ton_tx, fee_tx)
             if completed:
@@ -392,6 +396,7 @@ async def process_chain_payout_jobs() -> None:
 
 async def process_nft_refund_jobs() -> None:
     """Broadcast queued NFT returns from the isolated worker, never from HTTP."""
+    await db.mark_stale_nft_refunds_for_review(stale_minutes=5)
     if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
     jobs = await db.list_pending_nft_refunds(limit=20)
@@ -407,11 +412,12 @@ async def process_nft_refund_jobs() -> None:
                 claimed["nft_address"], claimed["seller_wallet"]
             )
             await db.record_nft_refund_submission(deal_code, tx_hash)
-            await asyncio.sleep(4)
-            nft_info = await ton_service.get_nft_info(claimed["nft_address"])
-            if not addresses_equal(nft_info.get("owner_address"), claimed["seller_wallet"]):
-                raise RuntimeError("Refund was submitted but seller ownership is not yet confirmed")
-            updated = await db.mark_nft_returned(deal_code, tx_hash)
+            receipt_hash = await ton_service.verify_nft_transfer_received(
+                claimed["nft_address"],
+                claimed["seller_wallet"],
+                expected_previous_owner=ton_service.escrow_address,
+            )
+            updated = await db.mark_nft_returned(deal_code, tx_hash, receipt_hash)
             if not updated:
                 raise RuntimeError("Refund transaction was sent but DB finalization failed")
             await notify_deal_users(
@@ -428,6 +434,7 @@ async def process_nft_refund_jobs() -> None:
 
 
 async def process_wallet_payout_jobs() -> None:
+    await db.mark_stale_wallet_payouts_for_review(stale_minutes=5)
     if not settings.WALLET_CUSTODY_ENABLED or not settings.PAYOUT_AUTOMATION_ENABLED:
         return
     jobs = await db.list_wallet_payout_jobs(limit=20)
@@ -442,11 +449,12 @@ async def process_wallet_payout_jobs() -> None:
                     raise RuntimeError("NFT is no longer owned by escrow wallet")
                 nft_tx = await ton_service.transfer_nft(deal["nft_address"], deal["buyer_wallet"])
                 await db.record_wallet_nft_submission(deal_code, nft_tx)
-                await asyncio.sleep(4)
-                nft_info = await ton_service.get_nft_info(deal["nft_address"])
-                if not addresses_equal(nft_info.get("owner_address"), deal["buyer_wallet"]):
-                    raise RuntimeError("NFT transfer submitted but recipient ownership is not yet confirmed")
-                await db.mark_wallet_nft_sent(deal_code, nft_tx)
+                receipt_hash = await ton_service.verify_nft_transfer_received(
+                    deal["nft_address"],
+                    deal["buyer_wallet"],
+                    expected_previous_owner=ton_service.escrow_address,
+                )
+                await db.mark_wallet_nft_sent(deal_code, receipt_hash)
             except Exception as exc:
                 logger.exception("Internal wallet NFT payout needs manual review for %s", deal_code)
                 await db.mark_wallet_payout_manual_review(deal_code, str(exc))
