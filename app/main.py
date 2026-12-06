@@ -29,6 +29,28 @@ logging.basicConfig(
 )
 logger = logging.getLogger("snapdeal.main")
 
+
+async def telegram_polling_supervisor(stop_event: asyncio.Event) -> None:
+    """Restart Telegram polling after transient failures without dropping queued updates."""
+    while not stop_event.is_set():
+        try:
+            await bot.delete_webhook(drop_pending_updates=False)
+            await dp.start_polling(
+                bot, handle_signals=False, close_bot_session=False
+            )
+            if not stop_event.is_set():
+                logger.warning("Telegram polling stopped; retrying shortly")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Telegram polling failed; retrying shortly")
+        if not stop_event.is_set():
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=10)
+            except asyncio.TimeoutError:
+                pass
+
+
 FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 
 
@@ -45,12 +67,8 @@ async def lifespan(app: FastAPI):
         ton_service.init_client()
         watcher_task = asyncio.create_task(watcher_loop(stop_event))
         if bot:
-            # Keep queued updates on restart; never discard pending user messages.
-            await bot.delete_webhook(drop_pending_updates=False)
-            polling_task = asyncio.create_task(
-                dp.start_polling(bot, handle_signals=False, close_bot_session=False)
-            )
-            logger.info("Telegram polling started in the web service")
+            polling_task = asyncio.create_task(telegram_polling_supervisor(stop_event))
+            logger.info("Telegram polling supervisor started in the web service")
         else:
             logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
 
