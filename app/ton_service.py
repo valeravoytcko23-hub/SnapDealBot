@@ -582,7 +582,7 @@ class TonService:
         )
         return str(tx_hash)
 
-    async def execute_atomic_payout(self, deal: dict, on_step=None) -> tuple[str, str, str]:
+    async def execute_atomic_payout(self, deal: dict, on_step=None, on_receipt=None) -> tuple[str, str, str]:
         """Send sequential payouts and persist each returned transaction hash before continuing."""
         fee_amount = Decimal(str(deal["fee_ton"]))
         fee_destination = ""
@@ -597,11 +597,13 @@ class TonService:
         )
         if on_step:
             await on_step("nft", nft_tx)
-        await self.verify_nft_transfer_received(
+        nft_receipt = await self.verify_nft_transfer_received(
             deal["nft_address"],
             deal["buyer_wallet"],
             expected_previous_owner=self.escrow_address,
         )
+        if on_receipt:
+            await on_receipt("nft", nft_receipt)
 
         seller_amount = Decimal(str(deal["price_ton"]))
         ton_tx = await self.transfer_ton(
@@ -611,12 +613,14 @@ class TonService:
         )
         if on_step:
             await on_step("seller", ton_tx)
-        await self.verify_ton_transfer_received(
+        seller_receipt = await self.verify_ton_transfer_received(
             deal["seller_wallet"],
             seller_amount,
             f"SnapDeal {deal['deal_code']} payout",
             expected_sender=self.escrow_address,
         )
+        if on_receipt:
+            await on_receipt("seller", seller_receipt)
 
         fee_tx = "skipped"
         if fee_amount > 0:
@@ -628,12 +632,16 @@ class TonService:
         if on_step:
             await on_step("fee", fee_tx)
         if fee_amount > 0:
-            await self.verify_ton_transfer_received(
+            fee_receipt = await self.verify_ton_transfer_received(
                 fee_destination,
                 fee_amount,
                 f"SnapDeal {deal['deal_code']} fee",
                 expected_sender=self.escrow_address,
             )
+            if on_receipt:
+                await on_receipt("fee", fee_receipt)
+        elif on_receipt:
+            await on_receipt("fee", "skipped")
 
         return nft_tx, ton_tx, fee_tx
 
