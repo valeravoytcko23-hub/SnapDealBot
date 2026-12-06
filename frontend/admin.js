@@ -223,8 +223,10 @@
     busyActions.add(key);
     button.disabled = true;
     try {
-      await api(path, { method: "POST", body: payload ? JSON.stringify(payload) : "{}" });
-      toast(success);
+      const result = await api(path, { method: "POST", body: payload ? JSON.stringify(payload) : "{}" });
+      toast(result.status === "awaiting_second_approval"
+        ? "Первое подтверждение записано. Требуется второй администратор."
+        : success);
       await loaders[refreshView]();
     } catch (error) {
       toast(error.message);
@@ -262,7 +264,7 @@
       try {
         const { messages = [] } = await api("/api/admin/disputes/" + encodeURIComponent(id) + "/messages");
         const text = messages.map(m =>
-          (m.created_at || "") + " · " + (m.sender_role || "участник") + ": " + (m.body || "")
+          (m.created_at || "") + " · " + (m.username || m.sender_id || "участник") + ": " + (m.body || "")
         ).join("\n\n");
         window.alert(text || "Сообщений пока нет");
       } catch (error) { toast(error.message); }
