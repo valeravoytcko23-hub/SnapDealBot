@@ -74,14 +74,14 @@ class Settings(BaseSettings):
             raise ValueError("WALLET_REFERRAL_REWARD_PERCENT must be between 0 and 50")
         return value
 
-    @field_validator("COMMISSION_PERCENT")
+    @field_validator("COMMISSION_PERCENT", "LARGE_DEAL_COMMISSION_PERCENT")
     @classmethod
     def validate_commission_percent(cls, value: Decimal) -> Decimal:
         if not Decimal("0") < value <= Decimal("100"):
             raise ValueError("COMMISSION_PERCENT must be greater than 0 and at most 100")
         return value
 
-    @field_validator("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON", "MIN_COMMISSION_TON")
+    @field_validator("WALLET_MIN_DEPOSIT_TON", "WALLET_MIN_WITHDRAW_TON", "MIN_COMMISSION_TON", "LARGE_DEAL_COMMISSION_THRESHOLD_TON")
     @classmethod
     def validate_positive_financial_amounts(cls, value: Decimal) -> Decimal:
         if value <= 0:
@@ -103,7 +103,9 @@ class Settings(BaseSettings):
         return value
 
     COMMISSION_PERCENT: Decimal = Decimal("5.0")
-    MIN_COMMISSION_TON: Decimal = Decimal("0.2")
+    MIN_COMMISSION_TON: Decimal = Decimal("0.5")
+    LARGE_DEAL_COMMISSION_THRESHOLD_TON: Decimal = Decimal("300")
+    LARGE_DEAL_COMMISSION_PERCENT: Decimal = Decimal("7")
     GAS_RESERVE_TON: Decimal = Decimal("0.15")
     STEP_TIMEOUT_MINUTES: int = 20
 
@@ -140,10 +142,19 @@ class Settings(BaseSettings):
 
     def calculate_deal_amounts(self, price_ton: Decimal) -> dict[str, Decimal]:
         price = Decimal(str(price_ton)).quantize(Decimal("0.0001"))
-        raw_fee = (price * self.COMMISSION_PERCENT / Decimal("100")).quantize(
-            Decimal("0.0001"), rounding=ROUND_UP
-        )
-        fee = max(raw_fee, self.MIN_COMMISSION_TON)
+        if price <= 0:
+            raise ValueError("Deal price must be positive")
+
+        if price > self.LARGE_DEAL_COMMISSION_THRESHOLD_TON:
+            fee = (price * self.LARGE_DEAL_COMMISSION_PERCENT / Decimal("100")).quantize(
+                Decimal("0.0001"), rounding=ROUND_UP
+            )
+        else:
+            raw_fee = (price * self.COMMISSION_PERCENT / Decimal("100")).quantize(
+                Decimal("0.0001"), rounding=ROUND_UP
+            )
+            fee = max(raw_fee, self.MIN_COMMISSION_TON)
+
         gas = self.GAS_RESERVE_TON
         total_buyer = (price + fee + gas).quantize(Decimal("0.0001"))
         return {
