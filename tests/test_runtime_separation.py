@@ -27,6 +27,11 @@ class RuntimeSeparationTests(unittest.TestCase):
         self.assertIn("init_client", attribute_names)
         self.assertNotIn("init_wallet", attribute_names)
 
+    def test_free_runtime_fails_closed_outside_testnet_or_with_payouts_enabled(self):
+        source = (ROOT / "app/main.py").read_text(encoding="utf-8")
+        self.assertIn('settings.TON_NETWORK.strip().lower() != "testnet"', source)
+        self.assertIn("settings.WALLET_CUSTODY_ENABLED or settings.PAYOUT_AUTOMATION_ENABLED", source)
+
     def test_free_render_blueprint_has_no_paid_worker_or_signing_secret(self):
         blueprint = (ROOT / "render.yaml").read_text(encoding="utf-8")
         self.assertNotIn("type: worker", blueprint)
