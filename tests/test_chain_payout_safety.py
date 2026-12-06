@@ -91,6 +91,35 @@ class ChainPayoutSafetyTests(unittest.TestCase):
             self.assertEqual(args, ("SD-ABC123",))
         asyncio.run(run())
 
+    def test_successful_chain_reconciliation_writes_audit_in_same_transaction(self):
+        class SequencedConnection(FakeConnection):
+            def __init__(self, results):
+                super().__init__()
+                self.results = iter(results)
+
+            async def fetchrow(self, query, *args):
+                self.queries.append((query, args))
+                return next(self.results)
+
+        async def run():
+            deal = {
+                "status": "paid", "payment_source": "chain",
+                "payout_state": "manual_review", "fee_ton": "0.5",
+                "seller_id": 10, "buyer_id": 11,
+            }
+            completed = {**deal, "status": "completed", "payout_state": "completed"}
+            conn = SequencedConnection([deal, completed])
+            db = Database()
+            db.pool = FakePool(conn)
+            result = await db.admin_complete_chain_payout_reconciliation(
+                "SD-ABC123", "nft-rec", "seller-rec", "fee-rec", 77
+            )
+            self.assertEqual(result["status"], "completed")
+            audit_queries = [query for query, _ in conn.queries if "INSERT INTO admin_audit_log" in query]
+            self.assertEqual(len(audit_queries), 1)
+            self.assertTrue(any("UPDATE users SET deals_completed" in query for query, _ in conn.queries))
+        asyncio.run(run())
+
     def test_admin_chain_reconciliation_rejects_missing_fee_receipt(self):
         async def run():
             conn = FakeConnection(fetchrow_result={
