@@ -1,0 +1,24 @@
+[Unit]
+Description=SnapDeal Telegram and TON background worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=snapdeal
+Group=snapdeal
+WorkingDirectory=/opt/snapdealbot
+EnvironmentFile=/etc/snapdealbot/worker.env
+ExecStart=/opt/snapdealbot/.venv/bin/python -m app.worker_main
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/snapdealbot
+
+[Install]
+WantedBy=multi-user.target

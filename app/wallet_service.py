@@ -2,6 +2,7 @@ import secrets
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_DOWN
 from app.config import settings
+from app.ton_service import normalize_ton_address
 
 NINE = Decimal("0.000000001")
 
@@ -220,6 +221,11 @@ class WalletService:
                     "UPDATE wallet_deposit_reviews SET status='credited',reviewed_by=$2,resolved_at=NOW() WHERE id=$1",
                     review_id,admin_id,
                 )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'credit_deposit_review','deposit_review',$2,jsonb_build_object('chain_tx_id',$3::text,'user_id',$4::text,'credited_ton',$5::text))""",
+                    admin_id, str(review_id), review["chain_tx_id"], str(user_id), str(credited),
+                )
 
     async def summary(self, user_id: int) -> dict:
         pool = self._pool()
@@ -269,12 +275,11 @@ class WalletService:
             } for r in rows]
 
     async def request_withdrawal(self, user_id: int, amount: Decimal, destination: str) -> dict:
-        pool = self._pool()
         amount = Decimal(amount).quantize(NINE, rounding=ROUND_DOWN)
         if amount <= 0 or amount < settings.WALLET_MIN_WITHDRAW_TON:
             raise ValueError(f"Минимальный вывод: {settings.WALLET_MIN_WITHDRAW_TON} TON")
-        if not destination or len(destination) > 128:
-            raise ValueError("Укажите корректный TON-адрес")
+        destination = normalize_ton_address(destination)
+        pool = self._pool()
         async with pool.acquire() as conn:
             async with conn.transaction():
                 await conn.execute("INSERT INTO wallet_accounts(user_id) VALUES($1) ON CONFLICT DO NOTHING", user_id)
@@ -324,7 +329,8 @@ class WalletService:
                     raise PermissionError("Только участник сделки может открыть спор")
                 allowed = deal["status"] in ("nft_deposited", "awaiting_nft_return")
                 allowed = allowed or (
-                    deal["status"] == "paid" and deal.get("payment_source") == "wallet"
+                    deal["status"] == "paid"
+                    and deal.get("payment_source") in ("wallet", "chain")
                     and deal.get("payout_state") == "pending"
                 )
                 if not allowed:
@@ -339,6 +345,70 @@ class WalletService:
                 )
                 await conn.execute("UPDATE deals SET status='disputed',updated_at=NOW() WHERE deal_code=$1", deal_code.upper())
                 return {"id": dispute["id"], "status": dispute["status"], "created_at": dispute["created_at"].isoformat()}
+
+    async def finance_reconciliation(self, limit: int = 100) -> dict:
+        """Read-only comparison of wallet balances against immutable ledger totals."""
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT a.user_id,a.available_ton,a.locked_ton,
+                          COALESCE(SUM(l.available_delta),0) AS ledger_available,
+                          COALESCE(SUM(l.locked_delta),0) AS ledger_locked
+                   FROM wallet_accounts a
+                   LEFT JOIN wallet_ledger l ON l.user_id=a.user_id
+                   GROUP BY a.user_id,a.available_ton,a.locked_ton
+                   HAVING a.available_ton <> COALESCE(SUM(l.available_delta),0)
+                       OR a.locked_ton <> COALESCE(SUM(l.locked_delta),0)
+                   ORDER BY a.user_id LIMIT $1""", limit,
+            )
+            platform = await conn.fetchrow(
+                """SELECT p.balance_ton,
+                          COALESCE((SELECT SUM(amount_ton) FROM wallet_platform_ledger),0) AS ledger_balance
+                   FROM wallet_platform_account p WHERE p.id=1"""
+            )
+            totals = await conn.fetchrow(
+                """SELECT COALESCE(SUM(available_ton),0) AS available,
+                          COALESCE(SUM(locked_ton),0) AS locked FROM wallet_accounts"""
+            )
+            pending = await conn.fetchrow(
+                """SELECT
+                    (SELECT COUNT(*) FROM wallet_withdrawals WHERE status IN ('processing','manual_review')) AS withdrawals,
+                    (SELECT COUNT(*) FROM deals WHERE payout_state IN ('nft_sending','manual_review')) AS deal_payouts,
+                    (SELECT COUNT(*) FROM deals WHERE status='refund_requested') AS nft_refunds"""
+            )
+            mismatches = [{
+                "user_id": r["user_id"], "available_ton": str(r["available_ton"]),
+                "ledger_available_ton": str(r["ledger_available"]),
+                "locked_ton": str(r["locked_ton"]),
+                "ledger_locked_ton": str(r["ledger_locked"]),
+            } for r in rows]
+            platform_mismatch = bool(platform and platform["balance_ton"] != platform["ledger_balance"])
+            return {
+                "status": "attention_required" if mismatches or platform_mismatch else "balanced",
+                "checked_at": datetime.now(timezone.utc).isoformat(),
+                "user_mismatches": mismatches,
+                "platform": None if not platform else {
+                    "balance_ton": str(platform["balance_ton"]),
+                    "ledger_balance_ton": str(platform["ledger_balance"]),
+                    "mismatch": platform_mismatch,
+                },
+                "totals": {"available_ton": str(totals["available"]), "locked_ton": str(totals["locked"])},
+                "stuck_operations": {k: int(pending[k]) for k in pending.keys()},
+            }
+
+    async def admin_audit_log(self, limit: int = 100) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT a.id,a.admin_user_id,u.username,a.action,a.target_type,a.target_id,a.details,a.created_at
+                   FROM admin_audit_log a JOIN users u ON u.id=a.admin_user_id
+                   ORDER BY a.created_at DESC,a.id DESC LIMIT $1""", limit,
+            )
+            return [{
+                "id": r["id"], "admin_user_id": r["admin_user_id"], "username": r["username"],
+                "action": r["action"], "target_type": r["target_type"], "target_id": r["target_id"],
+                "details": r["details"], "created_at": r["created_at"].isoformat(),
+            } for r in rows]
 
     async def admin_overview(self) -> dict:
         pool = self._pool()
@@ -358,22 +428,77 @@ class WalletService:
         pool = self._pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                """SELECT w.*,u.username FROM wallet_withdrawals w JOIN users u ON u.id=w.user_id
-                   WHERE w.status IN ('pending_review','approved','processing','manual_review') ORDER BY w.created_at LIMIT $1""", limit
+                """SELECT w.*,u.username,COALESCE(a.approval_count,0) AS approval_count,
+                          COALESCE(a.approving_admin_ids,ARRAY[]::BIGINT[]) AS approving_admin_ids
+                   FROM wallet_withdrawals w JOIN users u ON u.id=w.user_id
+                   LEFT JOIN LATERAL (
+                       SELECT COUNT(*)::int AS approval_count,ARRAY_AGG(admin_user_id ORDER BY created_at,id) AS approving_admin_ids
+                       FROM wallet_withdrawal_approvals WHERE withdrawal_id=w.id
+                   ) a ON TRUE
+                   WHERE w.status IN ('pending_review','approved','processing','manual_review')
+                   ORDER BY w.created_at LIMIT $1""", limit
             )
             return [{"id":r["id"],"user_id":r["user_id"],"username":r["username"],"amount_ton":str(r["amount_ton"]),
-                     "destination_wallet":r["destination_wallet"],"status":r["status"],"created_at":r["created_at"].isoformat()} for r in rows]
+                     "destination_wallet":r["destination_wallet"],"status":r["status"],
+                     "approval_count":r["approval_count"],"approving_admin_ids":r["approving_admin_ids"],
+                     "created_at":r["created_at"].isoformat()} for r in rows]
 
-    async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> None:
+    async def approve_withdrawal(self, withdrawal_id: int, admin_id: int, note: str = "") -> dict:
         pool = self._pool()
         async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,review_note=$3,updated_at=NOW()
-                   WHERE id=$1 AND status='pending_review' RETURNING id""",
-                withdrawal_id, admin_id, note[:500],
-            )
-            if not row:
-                raise ValueError("Заявка не найдена или уже обработана")
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """SELECT id,amount_ton,destination_wallet,status FROM wallet_withdrawals
+                       WHERE id=$1 FOR UPDATE""", withdrawal_id,
+                )
+                if not row or row["status"] != "pending_review":
+                    raise ValueError("Заявка не найдена или уже обработана")
+                amount = Decimal(str(row["amount_ton"]))
+                threshold = settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON
+                if amount >= threshold:
+                    await conn.execute(
+                        """INSERT INTO wallet_withdrawal_approvals(withdrawal_id,admin_user_id,note)
+                           VALUES($1,$2,$3) ON CONFLICT(withdrawal_id,admin_user_id) DO NOTHING""",
+                        withdrawal_id, admin_id, note[:500],
+                    )
+                    approvals = await conn.fetch(
+                        """SELECT admin_user_id FROM wallet_withdrawal_approvals
+                           WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
+                    )
+                    admin_ids = [int(item["admin_user_id"]) for item in approvals]
+                    if len(set(admin_ids)) < 2:
+                        await conn.execute(
+                            """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                               VALUES($1,'withdrawal_first_approval','withdrawal',$2,
+                                      jsonb_build_object('amount_ton',$3::text,'threshold_ton',$4::text,'note',$5::text))""",
+                            admin_id, str(withdrawal_id), str(amount), str(threshold), note[:500],
+                        )
+                        return {"status": "awaiting_second_approval", "approvals": len(set(admin_ids)),
+                                "required_approvals": 2, "threshold_ton": str(threshold)}
+                    await conn.execute(
+                        """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,
+                           review_note=$3,updated_at=NOW() WHERE id=$1 AND status='pending_review'""",
+                        withdrawal_id, admin_id, note[:500],
+                    )
+                    await conn.execute(
+                        """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                           VALUES($1,'withdrawal_second_approval','withdrawal',$2,
+                                  jsonb_build_object('amount_ton',$3::text,'approving_admins',$4::jsonb))""",
+                        admin_id, str(withdrawal_id), str(amount), __import__("json").dumps(admin_ids),
+                    )
+                    return {"status": "approved", "approvals": 2, "required_approvals": 2}
+                await conn.execute(
+                    """UPDATE wallet_withdrawals SET status='approved',reviewed_by=$2,review_note=$3,updated_at=NOW()
+                       WHERE id=$1 AND status='pending_review'""",
+                    withdrawal_id, admin_id, note[:500],
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'approve_withdrawal','withdrawal',$2,
+                              jsonb_build_object('amount_ton',$3::text,'destination_wallet',$4::text,'note',$5::text))""",
+                    admin_id, str(withdrawal_id), str(amount), row["destination_wallet"], note[:500],
+                )
+                return {"status": "approved", "approvals": 1, "required_approvals": 1}
 
     async def list_approved_withdrawals(self, limit: int = 20) -> list[dict]:
         pool = self._pool()
@@ -392,6 +517,19 @@ class WalletService:
                    WHERE id=$1 AND status='approved' RETURNING *""", withdrawal_id,
             )
             return dict(row) if row else None
+
+    async def record_withdrawal_submission(self, withdrawal_id: int, tx_hash: str) -> None:
+        if not tx_hash or len(tx_hash.strip()) < 16:
+            raise ValueError("Invalid TON withdrawal transaction hash")
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE wallet_withdrawals SET payout_tx=$2,updated_at=NOW()
+                   WHERE id=$1 AND status='processing' AND payout_tx IS NULL""",
+                withdrawal_id, tx_hash.strip(),
+            )
+            if not result.endswith("1"):
+                raise ValueError("Withdrawal is no longer processing or already has a submitted transaction")
 
     async def mark_withdrawal_manual_review(self, withdrawal_id: int, error: str) -> None:
         pool = self._pool()
@@ -415,8 +553,13 @@ class WalletService:
                        VALUES($1,'withdrawal_released',$2,$3,$4,'withdrawal',$5)""",
                     row["user_id"], row["amount_ton"], -row["amount_ton"], f"withdrawal-release:{withdrawal_id}", str(withdrawal_id)
                 )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'reject_withdrawal','withdrawal',$2,jsonb_build_object('note',$3::text,'user_id',$4::text))""",
+                    admin_id, str(withdrawal_id), note[:500], str(row["user_id"]),
+                )
 
-    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str, from_worker: bool = False) -> None:
+    async def mark_withdrawal_paid(self, withdrawal_id: int, admin_id: int | None, tx_hash: str, from_worker: bool = False) -> dict:
         pool = self._pool()
         if not tx_hash or len(tx_hash.strip()) < 16:
             raise ValueError("Укажите подтверждённый hash TON-транзакции")
@@ -430,6 +573,35 @@ class WalletService:
                 else:
                     automation_enabled = settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED
                     allowed = row["status"] == "manual_review" or (row["status"] == "approved" and not automation_enabled)
+                    if allowed and admin_id is not None and Decimal(str(row["amount_ton"])) >= settings.HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON:
+                        approvals = await conn.fetch(
+                            """SELECT admin_user_id,tx_hash FROM wallet_withdrawal_approvals
+                               WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
+                        )
+                        expected_hashes = {str(item["tx_hash"]).strip() for item in approvals if item["tx_hash"]}
+                        if expected_hashes and expected_hashes != {tx_hash.strip()}:
+                            raise ValueError("Hash транзакции не совпадает с первым подтверждением")
+                        admin_ids = {int(item["admin_user_id"]) for item in approvals}
+                        if len(admin_ids) < 2:
+                            await conn.execute(
+                                """INSERT INTO wallet_withdrawal_approvals(withdrawal_id,admin_user_id,note,tx_hash)
+                                   VALUES($1,$2,$3,$4) ON CONFLICT(withdrawal_id,admin_user_id) DO NOTHING""",
+                                withdrawal_id, admin_id, "Подтверждение ручной фиксации выплаты", tx_hash.strip(),
+                            )
+                            approvals = await conn.fetch(
+                                """SELECT admin_user_id,tx_hash FROM wallet_withdrawal_approvals
+                                   WHERE withdrawal_id=$1 ORDER BY created_at,id""", withdrawal_id,
+                            )
+                            admin_ids = {int(item["admin_user_id"]) for item in approvals}
+                            if len(admin_ids) < 2:
+                                await conn.execute(
+                                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                                       VALUES($1,'withdrawal_manual_payment_first_approval','withdrawal',$2,
+                                              jsonb_build_object('amount_ton',$3::text,'tx_hash',$4::text))""",
+                                    admin_id, str(withdrawal_id), str(row["amount_ton"]), tx_hash.strip(),
+                                )
+                                return {"status": "awaiting_second_approval", "approvals": len(admin_ids),
+                                        "required_approvals": 2}
                 if not allowed:
                     raise ValueError("Заявка не ожидает ручного подтверждения выплаты")
                 await conn.execute(
@@ -442,6 +614,13 @@ class WalletService:
                        VALUES($1,'withdrawal_paid',$2,$3,'withdrawal',$4,jsonb_build_object('tx_hash',$5::text,'reviewed_by',$6::text))""",
                     row["user_id"], -row["amount_ton"], f"withdrawal-paid:{withdrawal_id}", str(withdrawal_id), tx_hash.strip(), str(admin_id)
                 )
+                if admin_id is not None:
+                    await conn.execute(
+                        """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                           VALUES($1,'mark_withdrawal_paid','withdrawal',$2,jsonb_build_object('tx_hash',$3::text))""",
+                        admin_id, str(withdrawal_id), tx_hash.strip(),
+                    )
+                return {"status": "paid"}
 
 
     async def mark_stale_withdrawals_for_review(self) -> int:
@@ -449,7 +628,10 @@ class WalletService:
         async with pool.acquire() as conn:
             result = await conn.execute(
                 """UPDATE wallet_withdrawals SET status='manual_review',
-                   review_note='Воркер перезапустился во время выплаты; проверьте сеть перед повторным действием',
+                   review_note=CASE
+                     WHEN payout_tx IS NULL THEN 'Воркер перезапустился во время выплаты; проверьте сеть перед повторным действием'
+                     ELSE 'Воркер перезапустился после отправки; проверьте TON-транзакцию: ' || payout_tx
+                   END,
                    updated_at=NOW()
                    WHERE status='processing' AND updated_at < NOW()-INTERVAL '10 minutes'"""
             )
@@ -468,6 +650,68 @@ class WalletService:
                 user_id, referrer_id
             )
             return result.endswith("1")
+
+    async def add_dispute_message(self, deal_code: str, user_id: int, body: str) -> dict:
+        text = body.strip()
+        if not text or len(text) > 4000:
+            raise ValueError("Сообщение должно содержать от 1 до 4000 символов")
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                dispute = await conn.fetchrow(
+                    """SELECT dd.id,dd.status,d.seller_id,d.buyer_id,d.creator_id
+                       FROM deal_disputes dd JOIN deals d ON d.deal_code=dd.deal_code
+                       WHERE dd.deal_code=$1 FOR UPDATE OF dd,d""",
+                    deal_code.upper(),
+                )
+                if not dispute:
+                    raise ValueError("Спор по этой сделке не найден")
+                if user_id not in (dispute["seller_id"], dispute["buyer_id"], dispute["creator_id"]):
+                    raise PermissionError("Только участник сделки может писать в спор")
+                if dispute["status"] != "open":
+                    raise ValueError("Обсуждение спора закрыто")
+                row = await conn.fetchrow(
+                    """INSERT INTO deal_dispute_messages(dispute_id,sender_id,body)
+                       VALUES($1,$2,$3)
+                       RETURNING id,sender_id,body,created_at""",
+                    dispute["id"], user_id, text,
+                )
+                return {"id": row["id"], "sender_id": row["sender_id"],
+                        "body": row["body"], "created_at": row["created_at"].isoformat()}
+
+    async def list_dispute_messages(self, deal_code: str, user_id: int, is_admin: bool = False) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            dispute = await conn.fetchrow(
+                """SELECT dd.id,dd.status,d.seller_id,d.buyer_id,d.creator_id
+                   FROM deal_disputes dd JOIN deals d ON d.deal_code=dd.deal_code
+                   WHERE dd.deal_code=$1""",
+                deal_code.upper(),
+            )
+            if not dispute:
+                raise ValueError("Спор по этой сделке не найден")
+            if not is_admin and user_id not in (dispute["seller_id"], dispute["buyer_id"], dispute["creator_id"]):
+                raise PermissionError("Только участник сделки может читать спор")
+            rows = await conn.fetch(
+                """SELECT m.id,m.sender_id,u.username,m.body,m.created_at
+                   FROM deal_dispute_messages m JOIN users u ON u.id=m.sender_id
+                   WHERE m.dispute_id=$1 ORDER BY m.created_at,m.id LIMIT 500""",
+                dispute["id"],
+            )
+            return [{"id": r["id"], "sender_id": r["sender_id"], "username": r["username"],
+                     "body": r["body"], "created_at": r["created_at"].isoformat()} for r in rows]
+
+    async def list_admin_dispute_messages(self, dispute_id: int) -> list[dict]:
+        pool = self._pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                """SELECT m.id,m.sender_id,u.username,m.body,m.created_at
+                   FROM deal_dispute_messages m JOIN users u ON u.id=m.sender_id
+                   WHERE m.dispute_id=$1 ORDER BY m.created_at,m.id LIMIT 500""",
+                dispute_id,
+            )
+            return [{"id": r["id"], "sender_id": r["sender_id"], "username": r["username"],
+                     "body": r["body"], "created_at": r["created_at"].isoformat()} for r in rows]
 
     async def admin_disputes(self, limit: int = 100) -> list[dict]:
         pool = self._pool()
@@ -500,18 +744,30 @@ class WalletService:
                     next_status = "nft_deposited"
                 if decision == "return_to_seller":
                     if previous == "paid":
-                        if deal.get("payment_source") != "wallet" or deal.get("payout_state") != "pending":
-                            raise ValueError("Выплата уже началась; возврат баланса автоматически невозможен")
-                        buyer_id = deal["buyer_id"]
-                        total = Decimal(str(deal["total_buyer_ton"]))
-                        await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", buyer_id, total)
-                        await conn.execute(
-                            """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
-                               VALUES($1,'dispute_payment_refund',$2,$3,$4,'deal',$5,jsonb_build_object('dispute_id',$6::text,'admin_id',$7::text))""",
-                            buyer_id,total,-total,"dispute-refund-buyer:"+deal["deal_code"],deal["deal_code"],str(dispute_id),str(admin_id),
-                        )
-                        await conn.execute("UPDATE deals SET payout_state='refunded' WHERE deal_code=$1",deal["deal_code"])
-                    next_status = "awaiting_nft_return"
+                        if deal.get("payout_state") != "pending":
+                            raise ValueError("Выплата уже началась; требуется ручная сверка")
+                        if deal.get("payment_source") == "wallet":
+                            buyer_id = deal["buyer_id"]
+                            total = Decimal(str(deal["total_buyer_ton"]))
+                            await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,locked_ton=locked_ton-$2,updated_at=NOW() WHERE user_id=$1", buyer_id, total)
+                            await conn.execute(
+                                """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
+                                   VALUES($1,'dispute_payment_refund',$2,$3,$4,'deal',$5,jsonb_build_object('dispute_id',$6::text,'admin_id',$7::text))""",
+                                buyer_id,total,-total,"dispute-refund-buyer:"+deal["deal_code"],deal["deal_code"],str(dispute_id),str(admin_id),
+                            )
+                            await conn.execute("UPDATE deals SET payout_state='refunded' WHERE deal_code=$1",deal["deal_code"])
+                        elif deal.get("payment_source") == "chain":
+                            await conn.execute(
+                                """UPDATE deals SET payout_state='manual_review',
+                                   payout_error='Admin selected seller return during dispute; refund requires a separate on-chain transaction'
+                                   WHERE deal_code=$1""",
+                                deal["deal_code"],
+                            )
+                            next_status = "refund_review"
+                        else:
+                            raise ValueError("Неизвестный источник оплаты; требуется ручная сверка")
+                    if next_status != "refund_review":
+                        next_status = "awaiting_nft_return"
                 if decision == "continue" and previous == "awaiting_nft_return":
                     await conn.execute(
                         """UPDATE deals SET status=$2,step_expires_at=NOW()+($3 * INTERVAL '1 minute'),updated_at=NOW()
@@ -527,6 +783,11 @@ class WalletService:
                     """UPDATE deal_disputes SET status='resolved',decision=$2,resolution=$3,
                        resolved_by=$4,resolved_at=NOW() WHERE id=$1""",
                     dispute_id, decision, resolution[:2000], admin_id,
+                )
+                await conn.execute(
+                    """INSERT INTO admin_audit_log(admin_user_id,action,target_type,target_id,details)
+                       VALUES($1,'resolve_dispute','dispute',$2,jsonb_build_object('decision',$3::text,'resolution',$4::text,'deal_code',$5::text))""",
+                    admin_id, str(dispute_id), decision, resolution[:2000], deal["deal_code"],
                 )
 
 

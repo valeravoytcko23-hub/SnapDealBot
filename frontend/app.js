@@ -44,20 +44,76 @@ const tonConnectUI = new TON_CONNECT_UI.TonConnectUI({
   buttonRootId: "ton-connect-btn",
 });
 
+let walletProofChallengeReady = false;
+let walletProofChallengePromise = null;
+
+async function prepareWalletProof() {
+  if (walletProofChallengePromise) return walletProofChallengePromise;
+  walletProofChallengePromise = (async () => {
+    try {
+      tonConnectUI.setConnectRequestParameters({ state: "loading" });
+      const result = await api("/api/wallet/proof/challenge", { method: "POST", body: "{}" });
+      await tonConnectUI.setConnectRequestParameters({
+        state: "ready",
+        value: { tonProof: result.proof.payload },
+      });
+      walletProofChallengeReady = true;
+    } catch (error) {
+      console.error("Unable to prepare TON wallet proof", error);
+      walletProofChallengeReady = false;
+      await tonConnectUI.setConnectRequestParameters(null);
+      showToast("Не удалось подготовить подтверждение TON-кошелька");
+    }
+  })();
+  try {
+    await walletProofChallengePromise;
+  } finally {
+    walletProofChallengePromise = null;
+  }
+}
+
+prepareWalletProof();
+
 tonConnectUI.onStatusChange(async (wallet) => {
   if (wallet?.account?.address) {
-    state.walletAddress = wallet.account.address;
-    document.getElementById("prof-wallet").textContent =
-      state.walletAddress.slice(0, 6) + "..." + state.walletAddress.slice(-6);
+    walletProofChallengeReady = false;
+    const proofItem = wallet.connectItems?.tonProof;
+    const proof = proofItem && "proof" in proofItem ? proofItem.proof : null;
+    if (!proof) {
+      state.walletAddress = "";
+      showToast("Кошелёк не предоставил TON Proof. Переподключите его.");
+      await tonConnectUI.disconnect();
+      await prepareWalletProof();
+      return;
+    }
     try {
-      await api("/api/wallet", {
+      const result = await api("/api/wallet/proof/verify", {
         method: "POST",
-        body: JSON.stringify({ wallet_address: state.walletAddress }),
+        body: JSON.stringify({
+          wallet_address: wallet.account.address,
+          network: wallet.account.chain,
+          payload: proof.payload,
+          timestamp: proof.timestamp,
+          domain: proof.domain,
+          signature: proof.signature,
+        }),
       });
-    } catch (_) {}
+      if (!result.verified) throw new Error("TON wallet ownership was not verified");
+      state.walletAddress = wallet.account.address;
+      document.getElementById("prof-wallet").textContent =
+        state.walletAddress.slice(0, 6) + "..." + state.walletAddress.slice(-6);
+      showToast("TON-кошелёк подтверждён");
+    } catch (error) {
+      state.walletAddress = "";
+      document.getElementById("prof-wallet").textContent = "Не подтверждён";
+      showToast(error.message || "Не удалось подтвердить TON-кошелёк");
+      await tonConnectUI.disconnect();
+      await prepareWalletProof();
+    }
   } else {
     state.walletAddress = "";
     document.getElementById("prof-wallet").textContent = "Не подключён";
+    if (!walletProofChallengeReady) await prepareWalletProof();
   }
 });
 
@@ -208,8 +264,10 @@ function dealStatusLabel(status, payoutState) {
     nft_deposited: "NFT в эскроу",
     paid: "Оплата подтверждена",
     completed: "Завершена",
+    refund_requested: "Возврат в очереди",
     refund_processing: "Возврат выполняется",
     refund_review: "Ручная проверка возврата",
+    disputed: "Открыт спор",
     awaiting_nft_return: "Ожидает возврата NFT",
     refunded: "NFT возвращён",
     cancelled: "Отменена",
@@ -452,6 +510,52 @@ async function refreshDealMessages(dealCode) {
   try {
     const data = await api(`/api/deals/${encodeURIComponent(dealCode)}`);
     if (!state.currentDeal || state.currentDeal.deal_code !== dealCode) return;
+    const disputePanel = document.getElementById("dispute-room");
+    disputePanel.classList.toggle("hidden", deal.status !== "disputed");
+    if (deal.status === "disputed") {
+      const disputeList = document.getElementById("dispute-message-list");
+      const disputeCompose = document.getElementById("dispute-message-compose");
+      const disputeInput = document.getElementById("dispute-message-input");
+      const disputeSend = document.getElementById("btn-dispute-message-send");
+      disputeList.replaceChildren();
+      try {
+        const disputeData = await api(`/api/deals/${deal.deal_code}/dispute/messages`);
+        (disputeData.messages || []).forEach((item) => {
+          const line = document.createElement("div");
+          line.className = "chat-message";
+          const author = document.createElement("strong");
+          author.textContent = Number(item.sender_id) === Number(state.user?.id) ? "Вы" : (item.username || "Участник");
+          const body = document.createElement("p");
+          body.textContent = item.body;
+          const time = document.createElement("small");
+          time.textContent = new Date(item.created_at).toLocaleString();
+          line.append(author, body, time);
+          disputeList.appendChild(line);
+        });
+      } catch (error) {
+        const note = document.createElement("p");
+        note.textContent = error.message || "Не удалось загрузить обсуждение спора.";
+        disputeList.appendChild(note);
+      }
+      disputeCompose.classList.toggle("hidden", !isParticipant);
+      disputeSend.onclick = async () => {
+        const message = disputeInput.value.trim();
+        if (!message) return;
+        disputeSend.disabled = true;
+        try {
+          await api(`/api/deals/${deal.deal_code}/dispute/messages`, {
+            method: "POST", body: JSON.stringify({ message })
+          });
+          disputeInput.value = "";
+          await openDealRoom(deal.deal_code);
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          disputeSend.disabled = false;
+        }
+      };
+    }
+
     renderDealMessages(data.messages || []);
     renderAIChatMessages(data.messages || []);
   } catch (_) {
@@ -691,7 +795,7 @@ async function openDealRoom(dealCode) {
       actionsEl.appendChild(cancelBtn);
     }
 
-    if (["nft_deposited", "awaiting_nft_return"].includes(deal.status) || (deal.status === "paid" && deal.payment_source === "wallet" && deal.payout_state === "pending")) {
+    if (["nft_deposited", "awaiting_nft_return"].includes(deal.status) || (deal.status === "paid" && ["wallet", "chain"].includes(deal.payment_source) && deal.payout_state === "pending")) {
       const disputeBtn = document.createElement("button");
       disputeBtn.className = "btn btn-danger";
       disputeBtn.textContent = "⚖️ Открыть спор";
@@ -856,6 +960,40 @@ async function loadAdminPanel() {
       const value = document.createElement("strong"); value.textContent = v;
       item.append(label,value); overview.appendChild(item);
     });
+    const reconciliation = await api("/api/admin/finance/reconciliation");
+    const reconciliationEl = document.getElementById("admin-finance-reconciliation");
+    reconciliationEl.replaceChildren();
+    const rec = reconciliation.reconciliation;
+    const recStatus = document.createElement("strong");
+    recStatus.textContent = rec.status === "balanced" ? "Счета совпадают с ledger" : "Обнаружены расхождения — требуется проверка";
+    reconciliationEl.appendChild(recStatus);
+    const recSummary = document.createElement("p");
+    recSummary.textContent = `Доступно: ${rec.totals.available_ton} TON · Заблокировано: ${rec.totals.locked_ton} TON · Зависшие выводы: ${rec.stuck_operations.withdrawals} · Выплаты сделок: ${rec.stuck_operations.deal_payouts} · Возвраты NFT: ${rec.stuck_operations.nft_refunds}`;
+    reconciliationEl.appendChild(recSummary);
+    if (rec.platform) {
+      const platform = document.createElement("p");
+      platform.textContent = `Резерв платформы: ${rec.platform.balance_ton} TON · ledger: ${rec.platform.ledger_balance_ton} TON`;
+      reconciliationEl.appendChild(platform);
+    }
+    (rec.user_mismatches || []).forEach((m) => {
+      const line = document.createElement("p");
+      line.textContent = `User ${m.user_id}: available ${m.available_ton} / ledger ${m.ledger_available_ton}; locked ${m.locked_ton} / ledger ${m.ledger_locked_ton}`;
+      reconciliationEl.appendChild(line);
+    });
+
+    const audit = await api("/api/admin/audit-log");
+    const auditEl = document.getElementById("admin-audit-log");
+    auditEl.replaceChildren();
+    (audit.events || []).forEach((event) => {
+      const line = document.createElement("div");
+      line.className = "wallet-history-row";
+      const info = document.createElement("span");
+      info.textContent = `${new Date(event.created_at).toLocaleString()} · ${event.username || event.admin_user_id} · ${event.action} · ${event.target_type} #${event.target_id}`;
+      line.appendChild(info);
+      auditEl.appendChild(line);
+    });
+    if (!audit.events?.length) auditEl.textContent = "Записей пока нет.";
+
     const depositReviews = await api("/api/admin/deposit-reviews");
     const drEl = document.getElementById("admin-deposit-reviews"); drEl.replaceChildren();
     depositReviews.reviews.forEach((r) => {
@@ -881,13 +1019,13 @@ async function loadAdminPanel() {
     withdrawals.withdrawals.forEach((w) => {
       const row = document.createElement("div"); row.className = "wallet-history-row";
       const info = document.createElement("span");
-      info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status} · ${w.destination_wallet}`;
+      info.textContent = `#${w.id} · ${w.username || w.user_id} · ${w.amount_ton} TON · ${w.status}${Number(w.approval_count) > 0 ? ` · подтверждения: ${w.approval_count}/2` : ""} · ${w.destination_wallet}`;
       row.appendChild(info);
       if (w.status === "pending_review") {
         const approve = document.createElement("button"); approve.className = "btn btn-gold"; approve.textContent = "Одобрить";
         approve.onclick = async () => {
           if (!window.confirm("Одобрить вывод? При включённой автоматизации TON будет отправлен автоматически.")) return;
-          try { await api(`/api/admin/withdrawals/${w.id}/approve`,{method:"POST",body:JSON.stringify({note:"Одобрено администратором"})}); showToast("Заявка одобрена"); loadWallet(); }
+          try { const result = await api(`/api/admin/withdrawals/${w.id}/approve`,{method:"POST",body:JSON.stringify({note:"Одобрено администратором"})}); showToast(result.status === "awaiting_second_approval" ? "Первое подтверждение записано. Требуется другой администратор." : "Заявка одобрена"); loadWallet(); }
           catch(e){showToast(e.message);}
         };
         row.appendChild(approve);
@@ -902,7 +1040,7 @@ async function loadAdminPanel() {
         paid.onclick = async () => {
           const tx_hash = window.prompt("Сначала отправьте TON и проверьте адрес/сумму в TON Explorer. Вставьте hash:");
           if (!tx_hash) return;
-          try { await api(`/api/admin/withdrawals/${w.id}/paid`,{method:"POST",body:JSON.stringify({tx_hash})}); showToast("Выплата зафиксирована"); loadWallet(); }
+          try { const result = await api(`/api/admin/withdrawals/${w.id}/paid`,{method:"POST",body:JSON.stringify({tx_hash})}); showToast(result.status === "awaiting_second_approval" ? "Первое подтверждение записано. Требуется другой администратор." : "Выплата зафиксирована"); loadWallet(); }
           catch(e){showToast(e.message);}
         };
         row.appendChild(paid);
@@ -976,7 +1114,24 @@ async function loadAdminPanel() {
         try { await api(`/api/admin/disputes/${d.id}/resolve`,{method:"POST",body:JSON.stringify({decision:"return_to_seller",resolution})}); showToast("Спор разрешён; NFT ожидает возврата продавцу"); loadWallet(); }
         catch(e){showToast(e.message);}
       };
-      row.append(info,continueBtn,returnBtn); dEl.appendChild(row);
+      const evidenceBtn = document.createElement("button");
+      evidenceBtn.className = "btn btn-ghost";
+      evidenceBtn.textContent = "Переписка";
+      evidenceBtn.onclick = async () => {
+        evidenceBtn.disabled = true;
+        try {
+          const result = await api("/api/admin/disputes/" + d.id + "/messages");
+          const transcript = (result.messages || []).map((m) =>
+            new Date(m.created_at).toLocaleString() + " · " + (m.username || m.sender_id) + ": " + m.body
+          ).join("\n\n");
+          window.alert(transcript || "В споре пока нет сообщений.");
+        } catch (error) {
+          showToast(error.message);
+        } finally {
+          evidenceBtn.disabled = false;
+        }
+      };
+      row.append(info,evidenceBtn,continueBtn,returnBtn); dEl.appendChild(row);
     });
     if (!disputes.disputes.length) dEl.textContent = "Открытых споров нет.";
   } catch (_) { panel.classList.add("hidden"); }

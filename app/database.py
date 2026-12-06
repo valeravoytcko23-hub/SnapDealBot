@@ -1,4 +1,6 @@
+import json
 import pathlib
+import re
 import random
 import string
 from datetime import datetime, timedelta, timezone
@@ -48,7 +50,14 @@ class Database:
         ON CONFLICT (id) DO UPDATE SET
             username = COALESCE(EXCLUDED.username, users.username),
             first_name = COALESCE(EXCLUDED.first_name, users.first_name),
-            wallet_address = COALESCE(EXCLUDED.wallet_address, users.wallet_address),
+            wallet_address = CASE
+                WHEN EXCLUDED.wallet_address IS NOT NULL
+                     AND EXCLUDED.wallet_address IS DISTINCT FROM users.wallet_address
+                THEN EXCLUDED.wallet_address ELSE users.wallet_address END,
+            wallet_verified = CASE
+                WHEN EXCLUDED.wallet_address IS NOT NULL
+                     AND EXCLUDED.wallet_address IS DISTINCT FROM users.wallet_address
+                THEN FALSE ELSE users.wallet_verified END,
             updated_at = NOW()
         RETURNING *;
         """
@@ -56,13 +65,59 @@ class Database:
             row = await conn.fetchrow(query, user_id, username, first_name, wallet_address)
             return dict(row)
 
+    async def get_user_wallet(self, user_id: int) -> str | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            return await conn.fetchval("SELECT wallet_address FROM users WHERE id=$1 AND wallet_verified=TRUE", user_id)
+
+    async def create_wallet_proof_challenge(self, user_id: int, payload: str, domain: str) -> None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    "DELETE FROM wallet_proof_challenges WHERE expires_at < NOW() - INTERVAL '1 day'"
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO wallet_proof_challenges(user_id, payload, domain, expires_at)
+                    VALUES($1, $2, $3, NOW() + INTERVAL '5 minutes')
+                    """,
+                    user_id, payload, domain,
+                )
+
+    async def get_wallet_proof_challenge(self, user_id: int, payload: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT * FROM wallet_proof_challenges
+                WHERE user_id=$1 AND payload=$2
+                  AND consumed_at IS NULL AND expires_at > NOW()
+                """,
+                user_id, payload,
+            )
+            return dict(row) if row else None
+
+    async def consume_wallet_proof_challenge(self, user_id: int, payload: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE wallet_proof_challenges SET consumed_at=NOW()
+                WHERE user_id=$1 AND payload=$2
+                  AND consumed_at IS NULL AND expires_at > NOW()
+                """,
+                user_id, payload,
+            )
+            return result.endswith(" 1")
+
     async def set_user_wallet(self, user_id: int, wallet_address: str) -> dict:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
                 UPDATE users
-                SET wallet_address = $2, updated_at = NOW()
+                SET wallet_address = $2, wallet_verified = TRUE, updated_at = NOW()
                 WHERE id = $1
                 RETURNING *;
                 """,
@@ -399,6 +454,25 @@ class Database:
                 deal_code.upper(), error[:1000],
             )
 
+    async def mark_stale_chain_payouts_for_review(self, stale_minutes: int = 5) -> int:
+        """Quarantine interrupted broadcasts; never auto-retry a transaction with an unknown outcome."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE deals
+                SET payout_state='manual_review',
+                    payout_error=COALESCE(payout_error, 'Worker stopped during an in-flight chain payout; reconcile on-chain before any retry'),
+                    updated_at=NOW()
+                WHERE status='paid' AND payment_source='chain'
+                  AND payout_state IN ('sending','nft_sent','seller_paid','fee_paid')
+                  AND updated_at < NOW() - ($1 * INTERVAL '1 minute')
+                """,
+                max(1, min(int(stale_minutes), 60)),
+            )
+            return int(result.rsplit(" ", 1)[-1])
+
+
     async def list_chain_payouts_for_review(self, limit: int = 100) -> list[dict]:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -436,6 +510,7 @@ class Database:
                         fee_payout_tx = $4,
                         updated_at = NOW()
                     WHERE deal_code = $1 AND status = 'paid'
+                      AND payment_source = 'chain' AND payout_state = 'fee_paid'
                     RETURNING *;
                     """,
                     deal_code,
@@ -520,6 +595,21 @@ class Database:
             )
             return dict(row) if row else None
 
+    async def record_wallet_nft_submission(self, deal_code: str, tx_hash: str) -> None:
+        """Persist the broadcast identifier before any follow-up chain verification."""
+        if not tx_hash or len(tx_hash.strip()) < 16:
+            raise ValueError("Invalid TON NFT payout transaction hash")
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE deals SET nft_payout_tx=$2,updated_at=NOW()
+                   WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
+                     AND payout_state='nft_sending' AND nft_payout_tx IS NULL""",
+                deal_code.upper(), tx_hash.strip(),
+            )
+            if not result.endswith(" 1"):
+                raise ValueError("Wallet NFT payout is no longer sending or already has a submission hash")
+
     async def mark_wallet_payout_manual_review(self, deal_code: str, error: str) -> None:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
@@ -600,6 +690,12 @@ class Database:
                                 await conn.execute("UPDATE wallet_accounts SET available_ton=available_ton+$2,updated_at=NOW() WHERE user_id=$1", referrer_id, reward)
                                 await conn.execute("UPDATE wallet_platform_account SET balance_ton=balance_ton-$1 WHERE id=1", reward)
                                 await conn.execute(
+                                    """INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
+                                       VALUES('referral_reward',$1,$2,$3)""",
+                                    -reward, deal_code.upper(),
+                                    f"platform-referral-reward:{uid}:{deal_code.upper()}",
+                                )
+                                await conn.execute(
                                     """INSERT INTO wallet_ledger(user_id,entry_type,available_delta,idempotency_key,reference_type,reference_id)
                                        VALUES($1,'referral_reward',$2,$3,'deal',$4)""",
                                     referrer_id, reward, f"referral-reward:{uid}:{deal_code.upper()}", deal_code.upper()
@@ -612,7 +708,7 @@ class Database:
         async with self.pool.acquire() as conn:
             rows = await conn.fetch(
                 """SELECT deal_code,buyer_id,seller_id,nft_address,buyer_wallet,price_ton,total_buyer_ton,
-                          payout_state,payout_error,updated_at
+                          nft_payout_tx,payout_state,payout_error,updated_at
                    FROM deals WHERE payment_source='wallet' AND status='paid'
                      AND payout_state IN ('nft_sending','manual_review')
                    ORDER BY updated_at LIMIT $1""", limit
@@ -621,7 +717,7 @@ class Database:
                 "deal_code":r["deal_code"],"buyer_id":r["buyer_id"],"seller_id":r["seller_id"],
                 "nft_address":r["nft_address"],"buyer_wallet":r["buyer_wallet"],
                 "price_ton":str(r["price_ton"]),"total_buyer_ton":str(r["total_buyer_ton"]),
-                "payout_state":r["payout_state"],"payout_error":r["payout_error"],
+                "nft_payout_tx":r["nft_payout_tx"],"payout_state":r["payout_state"],"payout_error":r["payout_error"],
                 "updated_at":r["updated_at"].isoformat()
             } for r in rows]
 
@@ -701,7 +797,7 @@ class Database:
             rows = await conn.fetch(
                 """
                 SELECT deal_code, seller_wallet, nft_address, status, refund_tx, payout_error, updated_at
-                FROM deals WHERE status IN ('refund_processing', 'refund_review')
+                FROM deals WHERE status IN ('refund_requested', 'refund_processing', 'refund_review')
                 ORDER BY updated_at ASC LIMIT $1;
                 """,
                 limit,
@@ -783,5 +879,488 @@ class Database:
             )
             return [dict(r) for r in rows]
 
+
+    async def store_ton_transaction_candidate(
+        self, network: str, account: str, transaction: dict, candidate: dict | None
+    ) -> bool:
+        """Persist raw chain evidence once; never apply financial effects here."""
+        assert self.pool is not None
+        tx_hash = str(transaction["hash"]).lower()
+        tx_lt = int(transaction["lt"])
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                INSERT INTO ton_transaction_inbox(
+                    network, account, transaction_hash, transaction_lt,
+                    raw_transaction, decoded_candidate, status
+                )
+                VALUES($1, $2, $3, $4, $5::jsonb, $6::jsonb, 'pending_review')
+                ON CONFLICT(network, account, transaction_hash) DO NOTHING
+                """,
+                network.lower(), account, tx_hash,
+                tx_lt, json.dumps(transaction, default=str),
+                json.dumps(candidate, default=str) if candidate is not None else None,
+            )
+            return result.endswith("1")
+
+    async def attach_ton_trace_evidence(
+        self, network: str, account: str, transaction_hash: str,
+        trace: dict, finality: dict, is_finalized: bool, reason: str
+    ) -> None:
+        """Attach provider trace evidence without changing review status or balances."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ton_transaction_inbox
+                SET trace_snapshot=$4::jsonb,
+                    trace_finality=$5::jsonb,
+                    trace_is_finalized=$6,
+                    trace_review_reason=$7
+                WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                """,
+                network.lower(), account, transaction_hash.lower(),
+                json.dumps(trace, default=str), json.dumps(finality, default=str),
+                bool(is_finalized), reason,
+            )
+
+    async def attach_nft_owner_evidence(
+        self, network: str, account: str, transaction_hash: str,
+        current_owner: str | None, verified: bool, reason: str
+    ) -> None:
+        """Persist current NFT ownership lookup; never change deal or wallet state."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ton_transaction_inbox
+                SET nft_current_owner=$4,
+                    nft_owner_verified=$5,
+                    nft_owner_review_reason=$6
+                WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                """,
+                network.lower(), account, transaction_hash.lower(),
+                current_owner, bool(verified), reason,
+            )
+
+    async def get_nft_candidates_needing_owner_refresh(
+        self, network: str, account: str, limit: int = 50
+    ) -> list[dict]:
+        """Return NFT notification candidates whose escrow ownership is unconfirmed."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT transaction_hash, decoded_candidate
+                FROM ton_transaction_inbox
+                WHERE network=$1 AND account=$2
+                  AND decoded_candidate->>'kind'='nft_ownership_assigned'
+                  AND nft_owner_verified=FALSE
+                ORDER BY transaction_lt ASC
+                LIMIT $3
+                """,
+                network.lower(), account, min(max(int(limit), 1), 200),
+            )
+            return [dict(row) for row in rows]
+
+    async def review_ton_candidate_deal_match(
+        self, network: str, account: str, transaction_hash: str
+    ) -> dict | None:
+        """Match chain evidence to a deal for review only; never transition a deal."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                row = await conn.fetchrow(
+                    """
+                    SELECT decoded_candidate, trace_is_finalized, nft_owner_verified
+                    FROM ton_transaction_inbox
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    FOR UPDATE
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                )
+                if not row or not row["decoded_candidate"]:
+                    return None
+
+                candidate = row["decoded_candidate"]
+                if isinstance(candidate, str):
+                    candidate = json.loads(candidate)
+                if not isinstance(candidate, dict):
+                    status, deal_code, reason = "manual_review", None, "invalid_candidate_payload"
+                elif row["trace_is_finalized"] is not True:
+                    status, deal_code, reason = "pending", None, "trace_not_finalized"
+                else:
+                    kind = candidate.get("kind")
+                    if kind == "native_ton_transfer":
+                        code_match = re.search(
+                            r"\bSD-[A-Z0-9]{6}\b",
+                            str(candidate.get("comment") or ""),
+                            re.IGNORECASE,
+                        )
+                        deal_code = code_match.group(0).upper() if code_match else None
+                        if not deal_code:
+                            status, reason = "unmatched", "deal_code_missing_from_comment"
+                        else:
+                            deal = await conn.fetchrow(
+                                "SELECT * FROM deals WHERE deal_code=$1",
+                                deal_code,
+                            )
+                            if not deal:
+                                status, reason = "unmatched", "deal_not_found"
+                            elif deal["status"] != "nft_deposited":
+                                status, reason = "unmatched", "deal_not_awaiting_payment"
+                            else:
+                                try:
+                                    sender = Address(str(candidate.get("sender"))).to_str(False)
+                                    buyer = Address(str(deal["buyer_wallet"])).to_str(False)
+                                    recipient = Address(str(candidate.get("recipient"))).to_str(False)
+                                    escrow = Address(account).to_str(False)
+                                except Exception:
+                                    sender = buyer = recipient = escrow = ""
+                                try:
+                                    received_nano = Decimal(str(candidate.get("amount_nano")))
+                                    expected_nano = Decimal(str(deal["total_buyer_ton"])) * Decimal("1000000000")
+                                except Exception:
+                                    received_nano = expected_nano = Decimal("-1")
+                                if not sender or sender != buyer:
+                                    status, reason = "manual_review", "buyer_wallet_mismatch"
+                                elif not recipient or recipient != escrow:
+                                    status, reason = "manual_review", "escrow_recipient_mismatch"
+                                elif received_nano != expected_nano:
+                                    status, reason = "manual_review", "exact_amount_mismatch"
+                                else:
+                                    status, reason = "matched", "buyer_amount_and_deal_code_match"
+                    elif kind == "nft_ownership_assigned":
+                        deal_code = None
+                        if row["nft_owner_verified"] is not True:
+                            status, reason = "pending", "escrow_nft_ownership_unverified"
+                        else:
+                            try:
+                                nft_address = Address(str(candidate.get("nft_item_address"))).to_str(False)
+                                previous_owner = Address(str(candidate.get("previous_owner"))).to_str(False)
+                            except Exception:
+                                nft_address = previous_owner = ""
+                            deals = await conn.fetch(
+                                "SELECT * FROM deals WHERE status='awaiting_nft'"
+                            )
+                            matches = []
+                            for deal in deals:
+                                try:
+                                    deal_nft = Address(str(deal["nft_address"])).to_str(False)
+                                    seller = Address(str(deal["seller_wallet"])).to_str(False)
+                                except Exception:
+                                    continue
+                                if nft_address and previous_owner and deal_nft == nft_address and seller == previous_owner:
+                                    matches.append(deal)
+                            if len(matches) == 1:
+                                deal_code = matches[0]["deal_code"]
+                                status, reason = "matched", "nft_seller_and_item_match"
+                            elif len(matches) > 1:
+                                status, reason = "manual_review", "multiple_deals_match_nft_and_seller"
+                            else:
+                                status, reason = "unmatched", "no_awaiting_deal_matches_nft_and_seller"
+                    else:
+                        status, deal_code, reason = "unmatched", None, "unsupported_candidate_kind"
+
+                await conn.execute(
+                    """
+                    UPDATE ton_transaction_inbox
+                    SET matched_deal_code=$4,
+                        deal_match_status=$5,
+                        deal_match_reason=$6
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                    deal_code, status, reason,
+                )
+                return {
+                    "transaction_hash": transaction_hash.lower(),
+                    "matched_deal_code": deal_code,
+                    "deal_match_status": status,
+                    "deal_match_reason": reason,
+                }
+
+    async def get_finalized_ton_candidate(self, network: str, account: str, transaction_hash: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT decoded_candidate, trace_is_finalized
+                FROM ton_transaction_inbox
+                WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                """,
+                network.lower(), account, transaction_hash.lower(),
+            )
+            if not row:
+                return None
+            candidate = row["decoded_candidate"]
+            if isinstance(candidate, str):
+                candidate = json.loads(candidate)
+            return {"candidate": candidate, "trace_is_finalized": row["trace_is_finalized"] is True}
+
+
+    async def apply_verified_ton_candidate(self, network: str, account: str, transaction_hash: str) -> dict | None:
+        """Atomically convert fully matched, finalized chain evidence into one deal transition."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                evidence = await conn.fetchrow(
+                    """
+                    SELECT * FROM ton_transaction_inbox
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    FOR UPDATE
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                )
+                if not evidence or evidence["trace_is_finalized"] is not True:
+                    return None
+                if evidence["deal_match_status"] != "matched" or not evidence["matched_deal_code"]:
+                    return None
+                candidate = evidence["decoded_candidate"]
+                if isinstance(candidate, str):
+                    candidate = json.loads(candidate)
+                if not isinstance(candidate, dict):
+                    return None
+                deal = await conn.fetchrow(
+                    "SELECT * FROM deals WHERE deal_code=$1 FOR UPDATE",
+                    str(evidence["matched_deal_code"]).upper(),
+                )
+                if not deal:
+                    return None
+                deal = dict(deal)
+                tx_hash = str(evidence["transaction_hash"]).lower()
+                if await conn.fetchval("SELECT 1 FROM transactions_log WHERE tx_hash=$1", tx_hash):
+                    return None
+
+                kind = candidate.get("kind")
+                if kind == "nft_ownership_assigned":
+                    if evidence["nft_owner_verified"] is not True or deal["status"] != "awaiting_nft":
+                        return None
+                    try:
+                        nft_matches = Address(str(candidate["nft_item_address"])).to_str(False) == Address(str(deal["nft_address"])).to_str(False)
+                        seller_matches = Address(str(candidate["previous_owner"])).to_str(False) == Address(str(deal["seller_wallet"])).to_str(False)
+                        escrow_matches = Address(str(candidate["recipient"])).to_str(False) == Address(str(account)).to_str(False)
+                    except Exception:
+                        return None
+                    if not (nft_matches and seller_matches and escrow_matches):
+                        return None
+                    expires_at = datetime.now(timezone.utc) + timedelta(minutes=settings.STEP_TIMEOUT_MINUTES)
+                    updated = await conn.fetchrow(
+                        """
+                        UPDATE deals SET status='nft_deposited', nft_deposit_tx=$2,
+                            step_expires_at=$3, updated_at=NOW()
+                        WHERE deal_code=$1 AND status='awaiting_nft'
+                        RETURNING *
+                        """,
+                        deal["deal_code"], tx_hash, expires_at,
+                    )
+                    if not updated:
+                        return None
+                    await self.record_tx(conn, tx_hash, deal["deal_code"], "nft_in", None, "Verified finalized TON NFT ownership transfer")
+                elif kind == "native_ton_transfer":
+                    if deal["status"] != "nft_deposited":
+                        return None
+                    try:
+                        sender_matches = Address(str(candidate["sender"])).to_str(False) == Address(str(deal["buyer_wallet"])).to_str(False)
+                        recipient_matches = Address(str(candidate["recipient"])).to_str(False) == Address(str(account)).to_str(False)
+                        received_nano = Decimal(str(candidate["amount_nano"]))
+                        expected_nano = Decimal(str(deal["total_buyer_ton"])) * Decimal("1000000000")
+                    except Exception:
+                        return None
+                    if not (sender_matches and recipient_matches) or received_nano != expected_nano:
+                        return None
+                    amount_ton = received_nano / Decimal("1000000000")
+                    await self.record_tx(conn, tx_hash, deal["deal_code"], "ton_in", amount_ton, "Verified finalized exact buyer escrow payment")
+                    updated = await conn.fetchrow(
+                        """
+                        UPDATE deals SET status='paid', payment_tx=$2, payout_state='pending',
+                            payment_source='chain', updated_at=NOW()
+                        WHERE deal_code=$1 AND status='nft_deposited'
+                        RETURNING *
+                        """,
+                        deal["deal_code"], tx_hash,
+                    )
+                    if not updated:
+                        return None
+                else:
+                    return None
+
+                await conn.execute(
+                    "UPDATE ton_transaction_inbox SET status='verified', reviewed_at=NOW(), review_note=$4 WHERE network=$1 AND account=$2 AND transaction_hash=$3",
+                    network.lower(), account, tx_hash, "Applied to deal after finalized trace and exact evidence match",
+                )
+                return {"kind": kind, "deal": dict(updated), "transaction_hash": tx_hash}
+
+
+    async def request_nft_refund(self, deal_code: str, seller_id: int) -> dict | None:
+        """Queue a refund for the worker; HTTP handlers never broadcast blockchain transactions."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                UPDATE deals SET status='refund_requested', payout_error=NULL, updated_at=NOW()
+                WHERE deal_code=$1 AND seller_id=$2
+                  AND status IN ('nft_deposited','awaiting_nft_return')
+                RETURNING *
+                """,
+                deal_code.upper(), seller_id,
+            )
+            return dict(row) if row else None
+
+
+    async def list_pending_nft_refunds(self, limit: int = 20) -> list[dict]:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM deals WHERE status='refund_requested' ORDER BY updated_at ASC LIMIT $1",
+                min(max(int(limit), 1), 100),
+            )
+            return [dict(row) for row in rows]
+
+
+    async def claim_nft_refund_job(self, deal_code: str) -> dict | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                UPDATE deals SET status='refund_processing', updated_at=NOW()
+                WHERE deal_code=$1 AND status='refund_requested'
+                RETURNING *
+                """,
+                deal_code.upper(),
+            )
+            return dict(row) if row else None
+
+    async def record_nft_refund_submission(self, deal_code: str, tx_hash: str) -> None:
+        """Persist the refund broadcast hash before checking recipient ownership."""
+        if not tx_hash or len(tx_hash.strip()) < 16:
+            raise ValueError("Invalid TON NFT refund transaction hash")
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            result = await conn.execute(
+                """UPDATE deals SET refund_tx=$2,updated_at=NOW()
+                   WHERE deal_code=$1 AND status='refund_processing' AND refund_tx IS NULL""",
+                deal_code.upper(), tx_hash.strip(),
+            )
+            if not result.endswith(" 1"):
+                raise ValueError("NFT refund is no longer processing or already has a submission hash")
+
+
+
+    async def get_ton_candidates_needing_trace_refresh(
+        self, network: str, account: str, limit: int = 50
+    ) -> list[dict]:
+        """Return unresolved candidate rows whose trace may still be finalizing."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT transaction_hash
+                FROM ton_transaction_inbox
+                WHERE network=$1 AND account=$2
+                  AND decoded_candidate IS NOT NULL
+                  AND trace_is_finalized=FALSE
+                  AND (
+                    trace_review_reason IS NULL
+                    OR trace_review_reason IN (
+                      'trace_has_pending_internal_messages',
+                      'trace_structure_incomplete',
+                      'trace_lookup_error'
+                    )
+                  )
+                ORDER BY transaction_lt ASC
+                LIMIT $3
+                """,
+                network.lower(), account, min(max(int(limit), 1), 200),
+            )
+            return [dict(row) for row in rows]
+
+    async def get_ton_transaction_cursor(self, network: str, account: str) -> int | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT last_lt FROM ton_transaction_checkpoints WHERE network=$1 AND account=$2",
+                network.lower(), account,
+            )
+            return int(value) if value is not None else None
+
+    async def mark_ton_transaction_ingested(
+        self, network: str, account: str, transaction_lt: int, transaction_hash: str
+    ) -> None:
+        """Advance the low-level inbox cursor only after its raw row is durable."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                exists = await conn.fetchval(
+                    """
+                    SELECT 1 FROM ton_transaction_inbox
+                    WHERE network=$1 AND account=$2 AND transaction_hash=$3
+                    """,
+                    network.lower(), account, transaction_hash.lower(),
+                )
+                if not exists:
+                    raise RuntimeError("Cannot advance TON transaction cursor before persisting evidence")
+                await conn.execute(
+                    """
+                    INSERT INTO ton_transaction_checkpoints(network, account, last_lt, last_transaction_hash)
+                    VALUES($1, $2, $3, $4)
+                    ON CONFLICT(network, account) DO UPDATE
+                    SET last_lt=GREATEST(ton_transaction_checkpoints.last_lt, EXCLUDED.last_lt),
+                        last_transaction_hash=CASE
+                            WHEN EXCLUDED.last_lt >= ton_transaction_checkpoints.last_lt
+                            THEN EXCLUDED.last_transaction_hash
+                            ELSE ton_transaction_checkpoints.last_transaction_hash
+                        END,
+                        updated_at=NOW()
+                    """,
+                    network.lower(), account, int(transaction_lt), transaction_hash.lower(),
+                )
+
+    async def get_ton_event_cursor(self, network: str, account: str) -> int | None:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            value = await conn.fetchval(
+                "SELECT last_lt FROM ton_event_checkpoints WHERE network=$1 AND account=$2",
+                network.lower(), account,
+            )
+            return int(value) if value is not None else None
+
+    async def is_ton_event_processed(self, event_id: str) -> bool:
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            return bool(await conn.fetchval(
+                "SELECT 1 FROM ton_processed_events WHERE event_id=$1", event_id
+            ))
+
+    async def mark_ton_event_processed(
+        self, network: str, account: str, event_id: str, event_lt: int
+    ) -> None:
+        """Atomically persist event idempotency and advance the account checkpoint."""
+        assert self.pool is not None
+        async with self.pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute(
+                    """
+                    INSERT INTO ton_processed_events(event_id, network, account, event_lt)
+                    VALUES($1, $2, $3, $4)
+                    ON CONFLICT(event_id) DO NOTHING
+                    """,
+                    event_id, network.lower(), account, int(event_lt),
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO ton_event_checkpoints(network, account, last_lt, last_event_id)
+                    VALUES($1, $2, $3, $4)
+                    ON CONFLICT(network, account) DO UPDATE
+                    SET last_lt=GREATEST(ton_event_checkpoints.last_lt, EXCLUDED.last_lt),
+                        last_event_id=CASE
+                            WHEN EXCLUDED.last_lt >= ton_event_checkpoints.last_lt
+                            THEN EXCLUDED.last_event_id
+                            ELSE ton_event_checkpoints.last_event_id
+                        END,
+                        updated_at=NOW()
+                    """,
+                    network.lower(), account, int(event_lt), event_id,
+                )
 
 db = Database()
