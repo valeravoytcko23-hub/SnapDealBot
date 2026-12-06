@@ -1014,14 +1014,28 @@ async def api_admin_wallet_payouts(tg_user: dict = Depends(get_current_tg_user))
 
 
 @app.post("/api/admin/payouts/{deal_code}/confirm-nft-sent")
-async def api_admin_confirm_wallet_nft_sent(deal_code: str, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
+async def api_admin_confirm_wallet_nft_sent(deal_code: str, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user, "finance")
+    deal = await db.get_deal(deal_code)
+    if not deal:
+        raise HTTPException(status_code=404, detail="Сделка не найдена")
+    if deal.get("status") != "paid" or deal.get("payment_source") != "wallet" or deal.get("payout_state") not in ("nft_sending", "manual_review"):
+        raise HTTPException(status_code=409, detail="Сделка не ожидает сверки NFT-выплаты")
     try:
-        await db.admin_confirm_wallet_nft_sent(deal_code, payload.tx_hash, admin_id)
-        await write_admin_audit(admin_id, "wallet_payout_reconcile", "deal", deal_code, payload.tx_hash)
-        return {"status": "reconciled", "note": "Сделка будет завершена внутренним ledger после сверки"}
+        receipt_hash = await ton_service.verify_nft_transfer_received(
+            deal["nft_address"], deal["buyer_wallet"],
+            expected_previous_owner=ton_service.escrow_address,
+        )
+        await db.admin_confirm_wallet_nft_sent(deal_code, receipt_hash, admin_id)
+        await write_admin_audit(admin_id, "wallet_payout_reconcile", "deal", deal_code, "verified recipient receipt: " + receipt_hash)
+        return {"status": "reconciled", "receipt_tx": receipt_hash, "note": "Получение NFT подтверждено on-chain; внутренний ledger завершит расчёт"}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Wallet payout on-chain reconciliation failed for %s", deal_code)
+        raise HTTPException(status_code=502, detail="Не удалось проверить NFT receipt в TON") from exc
 
 
 @app.get("/api/admin/disputes/{dispute_id}/messages")
