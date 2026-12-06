@@ -35,10 +35,10 @@ FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Free-tier deployment: keep exactly one API instance and run the bot
-    # poller + TON watcher in this same process (no paid Render Worker).
+    # poller + read-only TON watcher here (no paid Render Worker or signer key).
     await db.connect()
     wallet_service.bind(db.pool)
-    ton_service.init_wallet()
+    ton_service.init_client()
 
     stop_event = asyncio.Event()
     watcher_task = asyncio.create_task(watcher_loop(stop_event))
