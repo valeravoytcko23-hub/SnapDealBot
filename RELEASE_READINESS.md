@@ -6,10 +6,10 @@
 
 ## Verified in the repository
 
-- The web process no longer starts Telegram polling or blockchain watcher jobs.
+- The free-tier web process starts Telegram polling and the read-only TON watcher in the same single instance; a scheduled GitHub Actions health ping attempts to keep Render awake but does not guarantee uptime.
 - The web process no longer initializes the TON signing wallet; `ESCROW_MNEMONIC` is worker-only and the API reads the public `ESCROW_ADDRESS`.
 - TON wallet binding now requires a short-lived, single-use TON Connect proof with Ed25519 signature, domain and timestamp verification; deal creation/join rejects unverified wallet addresses.
-- A dedicated worker entrypoint owns Telegram polling and blockchain monitoring.
+- The isolated worker entrypoint remains available for paid/VPS deployments that require signing and automated payouts; it is not provisioned by the free-tier Render Blueprint.
 - TON network defaults to Testnet; custody and payout automation default to disabled on Testnet and Mainnet, and workers require explicit opt-in before broadcasting.
 - Low-level account transactions are durably ingested into an evidence inbox with transaction hash / logical-time idempotency; only finalized and exactly matched evidence can advance deal state.
 - Native TON candidate decoding supports the documented TonAPI transaction `type` field and text-comment `msg_data` representation, while requiring explicit successful/non-aborted transaction state, an internal unbounced message, exact destination, zero opcode, decoded text, positive nanotons amount, LT, and transaction hash. Regression fixtures cover this response shape; real Testnet payload validation remains outstanding.
@@ -17,7 +17,7 @@
 - Trace validation follows TonAPI's documented structural finality conditions and rejects missing fields, emulation, failed transactions, and unresolved internal messages.
 - Current NFT owner is checked independently.
 - Candidate-to-deal matching requires exact deal code, buyer, recipient, nanotons amount, NFT item, seller, trace finality, and escrow ownership evidence.
-- The worker now applies verified NFT-deposit and exact buyer-payment transitions from the low-level inbox, and processes finalized wallet deposit intents with the existing idempotent ledger.
+- The read-only watcher applies verified NFT-deposit and exact buyer-payment transitions from the low-level inbox, and processes finalized wallet deposit intents with the existing idempotent ledger.
 
 ## Production blockers
 
