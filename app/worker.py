@@ -113,11 +113,13 @@ async def ingest_low_level_ton_transactions() -> None:
         return
     network = settings.TON_NETWORK.lower()
     cursor = await db.get_ton_transaction_cursor(network, escrow_addr)
+    # Bootstrap from the oldest account transaction, then page forward. Starting
+    # with the latest page would silently skip older pending deposits when the
+    # escrow already has more than 100 transactions.
+    after_lt = cursor if cursor is not None else 0
     transactions = await ton_service.fetch_escrow_transactions(
-        limit=100, after_lt=cursor
+        limit=100, after_lt=after_lt
     )
-    if cursor is None:
-        transactions = list(reversed(transactions))
 
     for transaction in transactions:
         tx_lt = int(transaction["lt"])
