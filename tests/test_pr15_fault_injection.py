@@ -9,7 +9,6 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 from app import worker
-from app.database import Database
 from app.ton_service import (
     extract_native_ton_transfer_candidate,
     extract_nft_ownership_notification_candidate,
