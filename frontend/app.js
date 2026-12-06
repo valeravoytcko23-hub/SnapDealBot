@@ -948,7 +948,7 @@ async function loadWallet() {
 async function loadAdminPanel() {
   const panel = document.getElementById("admin-panel");
   try {
-    await api("/api/admin/overview");
+    await api("/api/admin/session");
     panel.classList.remove("hidden");
   } catch (_) {
     panel.classList.add("hidden");
@@ -1005,22 +1005,6 @@ async function bootstrap() {
   }
 }
 
-document.getElementById("btn-admin-wallet-history")?.addEventListener("click", async () => {
-  const userId = Number(document.getElementById("admin-wallet-user-id")?.value || 0);
-  const target = document.getElementById("admin-wallet-history");
-  if (!userId) return showToast("Введите Telegram user ID");
-  try {
-    const data = await api(`/api/admin/wallets/${userId}/history`);
-    target.replaceChildren();
-    if (!data.transactions.length) target.textContent = "Записей нет.";
-    data.transactions.forEach((tx) => {
-      const row = document.createElement("div"); row.className = "wallet-history-row";
-      const title = document.createElement("strong"); title.textContent = `#${tx.id} · ${tx.type} · ${tx.reference_id || ""}`;
-      const amount = document.createElement("span"); amount.textContent = `available ${tx.available_delta} / locked ${tx.locked_delta} TON`;
-      const date = document.createElement("small"); date.textContent = new Date(tx.created_at).toLocaleString("ru-RU");
-      row.append(title,amount,date); target.appendChild(row);
-    });
-  } catch(e) { showToast(e.message); }
-});
+
 
 bootstrap();
