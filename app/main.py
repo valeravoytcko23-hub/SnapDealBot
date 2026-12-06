@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import secrets
 from html import escape as html_escape
@@ -16,7 +17,8 @@ from app.database import db
 from app.security import get_current_tg_user
 from app.ton_service import ton_service
 from app.ai_service import ai_service
-from app.bot import notify_deal_users
+from app.bot import bot, dp, notify_deal_users
+from app.worker import watcher_loop
 from app.wallet_service import wallet_service
 from app.ton_service import normalize_ton_address, addresses_equal
 from app.wallet_proof import verify_ton_connect_proof
@@ -32,15 +34,41 @@ FRONTEND_DIR = pathlib.Path(__file__).resolve().parent.parent / "frontend"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # The web process serves HTTP only. Telegram polling and blockchain jobs
-    # run in the dedicated app.worker_main process to prevent duplicate pollers.
+    # Free-tier deployment: keep exactly one API instance and run the bot
+    # poller + read-only TON watcher here (no paid Render Worker or signer key).
     await db.connect()
     wallet_service.bind(db.pool)
-    # Signing keys are loaded only by the isolated background worker.
-    logger.info("SnapDeal API service started")
+    ton_service.init_client()
+
+    stop_event = asyncio.Event()
+    watcher_task = asyncio.create_task(watcher_loop(stop_event))
+    polling_task = None
+    if bot:
+        # Keep queued updates on restart; never discard pending user messages.
+        await bot.delete_webhook(drop_pending_updates=False)
+        polling_task = asyncio.create_task(
+            dp.start_polling(bot, handle_signals=False, close_bot_session=False)
+        )
+        logger.info("Telegram polling started in the web service")
+    else:
+        logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
+
+    logger.info("SnapDeal API and background tasks started")
     try:
         yield
     finally:
+        stop_event.set()
+        watcher_task.cancel()
+        await asyncio.gather(watcher_task, return_exceptions=True)
+        if polling_task:
+            try:
+                await dp.stop_polling()
+            except RuntimeError:
+                pass
+            polling_task.cancel()
+            await asyncio.gather(polling_task, return_exceptions=True)
+        if bot:
+            await bot.session.close()
         await db.close()
 
 
