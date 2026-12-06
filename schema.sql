@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS wallet_withdrawals (
     status VARCHAR(24) NOT NULL DEFAULT 'pending_review'
       CHECK (status IN ('pending_review','approved','processing','paid','rejected','manual_review')),
     payout_tx TEXT UNIQUE,
+    payout_receipt_tx TEXT,
     reviewed_by BIGINT REFERENCES users(id),
     review_note TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -167,6 +168,7 @@ BEGIN
         ALTER TABLE wallet_withdrawals VALIDATE CONSTRAINT wallet_withdrawals_status_check;
     END IF;
 END $$;
+ALTER TABLE wallet_withdrawals ADD COLUMN IF NOT EXISTS payout_receipt_tx TEXT;
 CREATE INDEX IF NOT EXISTS idx_wallet_withdrawals_status ON wallet_withdrawals(status, created_at);
 
 CREATE TABLE IF NOT EXISTS wallet_ledger (
