@@ -173,6 +173,23 @@ class PayoutDryRunSimulationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(service._client)
 
 
+    async def test_persistence_failure_after_nft_submission_stops_all_later_transfers(self):
+        service = SimulatedTonService()
+
+        async def fail_persist(step, tx_hash):
+            raise RuntimeError("simulated database persistence failure")
+
+        with simulation_patches():
+            with self.assertRaisesRegex(RuntimeError, "database persistence failure"):
+                await service.execute_atomic_payout(
+                    sample_deal(), on_step=fail_persist
+                )
+
+        self.assertEqual([call[0] for call in service.calls], ["nft"])
+        self.assertIsNone(service._wallet)
+        self.assertIsNone(service._client)
+
+
 
 if __name__ == "__main__":
     unittest.main()
