@@ -20,7 +20,8 @@ class RuntimeSeparationTests(unittest.TestCase):
         referenced_names = {
             node.id for node in ast.walk(lifespan) if isinstance(node, ast.Name)
         }
-        self.assertIn("watcher_loop", referenced_names)
+        self.assertIn("blockchain_watcher_supervisor", referenced_names)
+        self.assertIn("telegram_polling_supervisor", referenced_names)
         self.assertIn("dp", referenced_names)
         self.assertIn("bot", referenced_names)
         attribute_names = {node.attr for node in ast.walk(lifespan) if isinstance(node, ast.Attribute)}
