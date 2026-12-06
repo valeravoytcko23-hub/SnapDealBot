@@ -1082,14 +1082,36 @@ async def api_admin_reject_withdrawal(withdrawal_id: int, payload: AdminNoteRequ
 
 
 @app.post("/api/admin/withdrawals/{withdrawal_id}/paid")
-async def api_admin_mark_withdrawal_paid(withdrawal_id: int, payload: AdminPaidRequest, tg_user: dict = Depends(get_current_tg_user)):
+async def api_admin_mark_withdrawal_paid(withdrawal_id: int, tg_user: dict = Depends(get_current_tg_user)):
     admin_id = require_admin(tg_user, "finance")
+    withdrawal = await wallet_service.get_withdrawal_for_reconciliation(withdrawal_id)
+    if not withdrawal:
+        raise HTTPException(status_code=404, detail="Заявка на вывод не найдена")
+    if withdrawal.get("status") not in ("approved", "manual_review"):
+        raise HTTPException(status_code=409, detail="Вывод не ожидает ручной сверки")
     try:
-        result = await wallet_service.mark_withdrawal_paid(withdrawal_id, admin_id, payload.tx_hash)
-        await write_admin_audit(admin_id, "withdrawal_mark_paid", "withdrawal", str(withdrawal_id), payload.tx_hash)
-        return result
+        receipt_hash = await ton_service.verify_ton_transfer_received(
+            withdrawal["destination_wallet"],
+            Decimal(str(withdrawal["amount_ton"])),
+            f"SnapDeal withdrawal #{withdrawal_id}",
+            expected_sender=ton_service.escrow_address,
+        )
+        result = await wallet_service.mark_withdrawal_paid(
+            withdrawal_id, admin_id, receipt_hash
+        )
+        if result.get("status") == "paid":
+            await write_admin_audit(
+                admin_id, "withdrawal_mark_paid", "withdrawal", str(withdrawal_id),
+                "verified recipient receipt: " + receipt_hash,
+            )
+        return {**result, "receipt_tx": receipt_hash}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Withdrawal reconciliation failed for %s", withdrawal_id)
+        raise HTTPException(status_code=502, detail="Не удалось проверить TON receipt получателя") from exc
 
 
 
