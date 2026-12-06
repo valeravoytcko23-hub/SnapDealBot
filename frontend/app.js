@@ -196,14 +196,13 @@ function recalcPrice() {
   const raw = parseFloat(document.getElementById("price-input").value || "0");
   if (!raw || raw <= 0) {
     document.getElementById("calc-seller").textContent = "0 TON";
-    document.getElementById("calc-fee").textContent = "0.2 TON";
+    document.getElementById("calc-fee").textContent = "0 TON";
     document.getElementById("calc-total").textContent = "0 TON";
     return;
   }
-  const pct = parseFloat(state.config?.commission_percent || "5");
-  const minFee = parseFloat(state.config?.min_commission_ton || "0.2");
+  const pct = parseFloat(state.config?.commission_percent || "3");
   const gas = parseFloat(state.config?.gas_reserve_ton || "0.15");
-  const baseFee = Math.max(Math.ceil(raw * pct * 100) / 10000, minFee);
+  const baseFee = Math.ceil(raw * pct * 100) / 10000;
   const vipDiscount = parseFloat(state.config?.vip_discount_percent || "0");
   const fee = +(baseFee * (100 - vipDiscount) / 100).toFixed(4);
   const total = +(raw + fee + gas).toFixed(4);
