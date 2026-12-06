@@ -605,7 +605,8 @@ function renderDealReview(deal, review) {
     : review.reviewee_first_name || "второго участника";
   const description = document.createElement("p");
   description.className = "wallet-hint";
-  description.textContent = "Оставьте один отзыв о " + counterpart + ". Отзывы доступны только после завершения сделки.";
+  const reputationText = review.review_count ? " · рейтинг " + Number(review.average_rating).toFixed(2) + "/5 (" + review.review_count + ")" : " · отзывов пока нет";
+  description.textContent = "Оставьте один отзыв о " + counterpart + reputationText + ". Отзывы доступны только после завершения сделки.";
   panel.append(heading, description);
   if (review.own_rating != null) {
     const saved = document.createElement("strong");
