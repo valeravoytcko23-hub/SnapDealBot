@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     HIGH_VALUE_WITHDRAWAL_THRESHOLD_TON: Decimal = Decimal("10")
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
+    # The API currently owns Telegram polling; a separate worker must opt in only after cutover.
+    WORKER_TELEGRAM_POLLING_ENABLED: bool = False
     TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
 
     @field_validator("WALLET_DEPOSIT_FEE_PERCENT")
