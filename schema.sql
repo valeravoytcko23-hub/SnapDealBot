@@ -305,6 +305,115 @@ CREATE TABLE IF NOT EXISTS ton_transaction_checkpoints (
     PRIMARY KEY (network, account)
 );
 
+
+ALTER TABLE ton_transaction_inbox
+    ADD COLUMN IF NOT EXISTS trace_snapshot JSONB,
+    ADD COLUMN IF NOT EXISTS trace_finality JSONB,
+    ADD COLUMN IF NOT EXISTS trace_is_finalized BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS trace_review_reason TEXT;
+
+
+ALTER TABLE ton_transaction_inbox
+    ADD COLUMN IF NOT EXISTS nft_current_owner TEXT,
+    ADD COLUMN IF NOT EXISTS nft_owner_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS nft_owner_review_reason TEXT;
+
+
+ALTER TABLE ton_transaction_inbox
+    ADD COLUMN IF NOT EXISTS matched_deal_code VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS deal_match_status VARCHAR(24),
+    ADD COLUMN IF NOT EXISTS deal_match_reason TEXT;
+CREATE INDEX IF NOT EXISTS idx_ton_inbox_deal_match
+    ON ton_transaction_inbox(network, account, deal_match_status, transaction_lt);
+
+ 
+-- Short-lived, single-use TON Connect ownership challenges.
+CREATE TABLE IF NOT EXISTS wallet_proof_challenges (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    wallet_address TEXT,
+    payload TEXT NOT NULL UNIQUE,
+    domain TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
+    ON wallet_proof_challenges(user_id, wallet_address, expires_at)
+    WHERE consumed_at IS NULL;
+
+ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
+
+ 
+-- Distinguish historically stored wallet addresses from cryptographically verified ownership.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFAULT FALSE;
+
+
+-- Fast worker polling for queued NFT refunds.
+CREATE INDEX IF NOT EXISTS idx_deals_refund_queue
+    ON deals(updated_at)
+    WHERE status='refund_requested';
+
+
+-- Participant-visible dispute discussion. Evidence is append-only text for now;
+-- binary attachments will use a separately configured private object store.
+CREATE TABLE IF NOT EXISTS deal_dispute_messages (
+    id BIGSERIAL PRIMARY KEY,
+    dispute_id BIGINT NOT NULL REFERENCES deal_disputes(id),
+    sender_id BIGINT NOT NULL REFERENCES users(id),
+    body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 4000),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_deal_dispute_messages_dispute_time
+    ON deal_dispute_messages(dispute_id, created_at, id);
+
+
+-- Append-only operator audit trail for privileged financial and dispute actions.
+CREATE TABLE IF NOT EXISTS admin_audit_log (
+    id BIGSERIAL PRIMARY KEY,
+    admin_user_id BIGINT NOT NULL REFERENCES users(id),
+    action VARCHAR(64) NOT NULL,
+    target_type VARCHAR(32) NOT NULL,
+    target_id TEXT NOT NULL,
+    details JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time ON admin_audit_log(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_admin_audit_log_target ON admin_audit_log(target_type,target_id,created_at DESC);
+
+
+-- Establish a one-time opening-balance baseline for accounts created before ledger coverage.
+INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
+SELECT a.user_id,'opening_balance',a.available_ton,a.locked_ton,
+       'opening-balance:' || a.user_id::text,'account',a.user_id::text,
+       jsonb_build_object('migration','ledger-reconciliation-baseline')
+FROM wallet_accounts a
+WHERE NOT EXISTS (SELECT 1 FROM wallet_ledger l WHERE l.user_id=a.user_id)
+ON CONFLICT (idempotency_key) DO NOTHING;
+
+INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
+SELECT 'opening_balance',p.balance_ton,'platform-account','platform-opening-balance'
+FROM wallet_platform_account p
+WHERE p.id=1
+  AND NOT EXISTS (SELECT 1 FROM wallet_platform_ledger)
+ON CONFLICT (idempotency_key) DO NOTHING;
+
+
+-- Independent approvals for high-value user withdrawals. A distinct second admin is required.
+CREATE TABLE IF NOT EXISTS wallet_withdrawal_approvals (
+    id BIGSERIAL PRIMARY KEY,
+    withdrawal_id BIGINT NOT NULL REFERENCES wallet_withdrawals(id),
+    admin_user_id BIGINT NOT NULL REFERENCES users(id),
+    note TEXT NOT NULL DEFAULT '',
+    tx_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE(withdrawal_id, admin_user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_withdrawal_approvals_withdrawal
+    ON wallet_withdrawal_approvals(withdrawal_id, created_at);
+
+ALTER TABLE wallet_withdrawal_approvals ADD COLUMN IF NOT EXISTS tx_hash TEXT;
+
 -- Restore the original case of historical Base64 TON hashes. Earlier versions
 -- lowercased every hash even though Base64 TON hashes are case-sensitive.
 -- Hex hashes remain normalized to lowercase. Ambiguous collisions are left
@@ -312,228 +421,16 @@ CREATE TABLE IF NOT EXISTS ton_transaction_checkpoints (
 WITH candidates AS (
     SELECT id, network, account,
            CASE
-             WHEN raw_transaction->>'hash' ~* '^0x[0-9a-f]{64}
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS trace_snapshot JSONB,
-    ADD COLUMN IF NOT EXISTS trace_finality JSONB,
-    ADD COLUMN IF NOT EXISTS trace_is_finalized BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS trace_review_reason TEXT;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS nft_current_owner TEXT,
-    ADD COLUMN IF NOT EXISTS nft_owner_verified BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS nft_owner_review_reason TEXT;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS matched_deal_code VARCHAR(32),
-    ADD COLUMN IF NOT EXISTS deal_match_status VARCHAR(24),
-    ADD COLUMN IF NOT EXISTS deal_match_reason TEXT;
-CREATE INDEX IF NOT EXISTS idx_ton_inbox_deal_match
-    ON ton_transaction_inbox(network, account, deal_match_status, transaction_lt);
-
- 
--- Short-lived, single-use TON Connect ownership challenges.
-CREATE TABLE IF NOT EXISTS wallet_proof_challenges (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    wallet_address TEXT,
-    payload TEXT NOT NULL UNIQUE,
-    domain TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMPTZ NOT NULL,
-    consumed_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
-    ON wallet_proof_challenges(user_id, wallet_address, expires_at)
-    WHERE consumed_at IS NULL;
-
-ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
-
- 
--- Distinguish historically stored wallet addresses from cryptographically verified ownership.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFAULT FALSE;
-
-
--- Fast worker polling for queued NFT refunds.
-CREATE INDEX IF NOT EXISTS idx_deals_refund_queue
-    ON deals(updated_at)
-    WHERE status='refund_requested';
-
-
--- Participant-visible dispute discussion. Evidence is append-only text for now;
--- binary attachments will use a separately configured private object store.
-CREATE TABLE IF NOT EXISTS deal_dispute_messages (
-    id BIGSERIAL PRIMARY KEY,
-    dispute_id BIGINT NOT NULL REFERENCES deal_disputes(id),
-    sender_id BIGINT NOT NULL REFERENCES users(id),
-    body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 4000),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_deal_dispute_messages_dispute_time
-    ON deal_dispute_messages(dispute_id, created_at, id);
-
-
--- Append-only operator audit trail for privileged financial and dispute actions.
-CREATE TABLE IF NOT EXISTS admin_audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    admin_user_id BIGINT NOT NULL REFERENCES users(id),
-    action VARCHAR(64) NOT NULL,
-    target_type VARCHAR(32) NOT NULL,
-    target_id TEXT NOT NULL,
-    details JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time ON admin_audit_log(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_admin_audit_log_target ON admin_audit_log(target_type,target_id,created_at DESC);
-
-
--- Establish a one-time opening-balance baseline for accounts created before ledger coverage.
-INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
-SELECT a.user_id,'opening_balance',a.available_ton,a.locked_ton,
-       'opening-balance:' || a.user_id::text,'account',a.user_id::text,
-       jsonb_build_object('migration','ledger-reconciliation-baseline')
-FROM wallet_accounts a
-WHERE NOT EXISTS (SELECT 1 FROM wallet_ledger l WHERE l.user_id=a.user_id)
-ON CONFLICT (idempotency_key) DO NOTHING;
-
-INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
-SELECT 'opening_balance',p.balance_ton,'platform-account','platform-opening-balance'
-FROM wallet_platform_account p
-WHERE p.id=1
-  AND NOT EXISTS (SELECT 1 FROM wallet_platform_ledger)
-ON CONFLICT (idempotency_key) DO NOTHING;
-
-
--- Independent approvals for high-value user withdrawals. A distinct second admin is required.
-CREATE TABLE IF NOT EXISTS wallet_withdrawal_approvals (
-    id BIGSERIAL PRIMARY KEY,
-    withdrawal_id BIGINT NOT NULL REFERENCES wallet_withdrawals(id),
-    admin_user_id BIGINT NOT NULL REFERENCES users(id),
-    note TEXT NOT NULL DEFAULT '',
-    tx_hash TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(withdrawal_id, admin_user_id)
-);
-CREATE INDEX IF NOT EXISTS idx_withdrawal_approvals_withdrawal
-    ON wallet_withdrawal_approvals(withdrawal_id, created_at);
-
-ALTER TABLE wallet_withdrawal_approvals ADD COLUMN IF NOT EXISTS tx_hash TEXT;
-
-               THEN lower(substr(raw_transaction->>'hash', 3))
-             WHEN raw_transaction->>'hash' ~* '^[0-9a-f]{64}
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS trace_snapshot JSONB,
-    ADD COLUMN IF NOT EXISTS trace_finality JSONB,
-    ADD COLUMN IF NOT EXISTS trace_is_finalized BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS trace_review_reason TEXT;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS nft_current_owner TEXT,
-    ADD COLUMN IF NOT EXISTS nft_owner_verified BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS nft_owner_review_reason TEXT;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS matched_deal_code VARCHAR(32),
-    ADD COLUMN IF NOT EXISTS deal_match_status VARCHAR(24),
-    ADD COLUMN IF NOT EXISTS deal_match_reason TEXT;
-CREATE INDEX IF NOT EXISTS idx_ton_inbox_deal_match
-    ON ton_transaction_inbox(network, account, deal_match_status, transaction_lt);
-
- 
--- Short-lived, single-use TON Connect ownership challenges.
-CREATE TABLE IF NOT EXISTS wallet_proof_challenges (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    wallet_address TEXT,
-    payload TEXT NOT NULL UNIQUE,
-    domain TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMPTZ NOT NULL,
-    consumed_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
-    ON wallet_proof_challenges(user_id, wallet_address, expires_at)
-    WHERE consumed_at IS NULL;
-
-ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
-
- 
--- Distinguish historically stored wallet addresses from cryptographically verified ownership.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFAULT FALSE;
-
-
--- Fast worker polling for queued NFT refunds.
-CREATE INDEX IF NOT EXISTS idx_deals_refund_queue
-    ON deals(updated_at)
-    WHERE status='refund_requested';
-
-
--- Participant-visible dispute discussion. Evidence is append-only text for now;
--- binary attachments will use a separately configured private object store.
-CREATE TABLE IF NOT EXISTS deal_dispute_messages (
-    id BIGSERIAL PRIMARY KEY,
-    dispute_id BIGINT NOT NULL REFERENCES deal_disputes(id),
-    sender_id BIGINT NOT NULL REFERENCES users(id),
-    body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 4000),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_deal_dispute_messages_dispute_time
-    ON deal_dispute_messages(dispute_id, created_at, id);
-
-
--- Append-only operator audit trail for privileged financial and dispute actions.
-CREATE TABLE IF NOT EXISTS admin_audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    admin_user_id BIGINT NOT NULL REFERENCES users(id),
-    action VARCHAR(64) NOT NULL,
-    target_type VARCHAR(32) NOT NULL,
-    target_id TEXT NOT NULL,
-    details JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time ON admin_audit_log(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_admin_audit_log_target ON admin_audit_log(target_type,target_id,created_at DESC);
-
-
--- Establish a one-time opening-balance baseline for accounts created before ledger coverage.
-INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
-SELECT a.user_id,'opening_balance',a.available_ton,a.locked_ton,
-       'opening-balance:' || a.user_id::text,'account',a.user_id::text,
-       jsonb_build_object('migration','ledger-reconciliation-baseline')
-FROM wallet_accounts a
-WHERE NOT EXISTS (SELECT 1 FROM wallet_ledger l WHERE l.user_id=a.user_id)
-ON CONFLICT (idempotency_key) DO NOTHING;
-
-INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
-SELECT 'opening_balance',p.balance_ton,'platform-account','platform-opening-balance'
-FROM wallet_platform_account p
-WHERE p.id=1
-  AND NOT EXISTS (SELECT 1 FROM wallet_platform_ledger)
-ON CONFLICT (idempotency_key) DO NOTHING;
-
-
--- Independent approvals for high-value user withdrawals. A distinct second admin is required.
-CREATE TABLE IF NOT EXISTS wallet_withdrawal_approvals (
-    id BIGSERIAL PRIMARY KEY,
-    withdrawal_id BIGINT NOT NULL REFERENCES wallet_withdrawals(id),
-    admin_user_id BIGINT NOT NULL REFERENCES users(id),
-    note TEXT NOT NULL DEFAULT '',
-    tx_hash TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(withdrawal_id, admin_user_id)
-);
-CREATE INDEX IF NOT EXISTS idx_withdrawal_approvals_withdrawal
-    ON wallet_withdrawal_approvals(withdrawal_id, created_at);
-
-ALTER TABLE wallet_withdrawal_approvals ADD COLUMN IF NOT EXISTS tx_hash TEXT;
-
-               THEN lower(raw_transaction->>'hash')
+             WHEN length(CASE WHEN left(raw_transaction->>'hash', 2) = '0x'
+                               THEN substr(raw_transaction->>'hash', 3)
+                               ELSE raw_transaction->>'hash' END) = 64
+              AND translate(lower(CASE WHEN left(raw_transaction->>'hash', 2) = '0x'
+                                      THEN substr(raw_transaction->>'hash', 3)
+                                      ELSE raw_transaction->>'hash' END),
+                            '0123456789abcdef', '') = ''
+               THEN lower(CASE WHEN left(raw_transaction->>'hash', 2) = '0x'
+                               THEN substr(raw_transaction->>'hash', 3)
+                               ELSE raw_transaction->>'hash' END)
              ELSE raw_transaction->>'hash'
            END AS canonical_hash
     FROM ton_transaction_inbox
@@ -542,12 +439,9 @@ ALTER TABLE wallet_withdrawal_approvals ADD COLUMN IF NOT EXISTS tx_hash TEXT;
     SELECT c.*
     FROM candidates c
     WHERE NOT EXISTS (
-        SELECT 1
-        FROM ton_transaction_inbox other
-        WHERE other.network=c.network
-          AND other.account=c.account
-          AND other.transaction_hash=c.canonical_hash
-          AND other.id<>c.id
+        SELECT 1 FROM ton_transaction_inbox other
+        WHERE other.network=c.network AND other.account=c.account
+          AND other.transaction_hash=c.canonical_hash AND other.id<>c.id
     )
 )
 UPDATE ton_transaction_inbox inbox
@@ -564,112 +458,3 @@ WHERE checkpoint.network=inbox.network
   AND checkpoint.account=inbox.account
   AND checkpoint.last_lt=inbox.transaction_lt
   AND checkpoint.last_transaction_hash IS DISTINCT FROM inbox.transaction_hash;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS trace_snapshot JSONB,
-    ADD COLUMN IF NOT EXISTS trace_finality JSONB,
-    ADD COLUMN IF NOT EXISTS trace_is_finalized BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS trace_review_reason TEXT;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS nft_current_owner TEXT,
-    ADD COLUMN IF NOT EXISTS nft_owner_verified BOOLEAN NOT NULL DEFAULT FALSE,
-    ADD COLUMN IF NOT EXISTS nft_owner_review_reason TEXT;
-
-
-ALTER TABLE ton_transaction_inbox
-    ADD COLUMN IF NOT EXISTS matched_deal_code VARCHAR(32),
-    ADD COLUMN IF NOT EXISTS deal_match_status VARCHAR(24),
-    ADD COLUMN IF NOT EXISTS deal_match_reason TEXT;
-CREATE INDEX IF NOT EXISTS idx_ton_inbox_deal_match
-    ON ton_transaction_inbox(network, account, deal_match_status, transaction_lt);
-
- 
--- Short-lived, single-use TON Connect ownership challenges.
-CREATE TABLE IF NOT EXISTS wallet_proof_challenges (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    wallet_address TEXT,
-    payload TEXT NOT NULL UNIQUE,
-    domain TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    expires_at TIMESTAMPTZ NOT NULL,
-    consumed_at TIMESTAMPTZ
-);
-CREATE INDEX IF NOT EXISTS idx_wallet_proof_challenges_active
-    ON wallet_proof_challenges(user_id, wallet_address, expires_at)
-    WHERE consumed_at IS NULL;
-
-ALTER TABLE wallet_proof_challenges ALTER COLUMN wallet_address DROP NOT NULL;
-
- 
--- Distinguish historically stored wallet addresses from cryptographically verified ownership.
-ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_verified BOOLEAN NOT NULL DEFAULT FALSE;
-
-
--- Fast worker polling for queued NFT refunds.
-CREATE INDEX IF NOT EXISTS idx_deals_refund_queue
-    ON deals(updated_at)
-    WHERE status='refund_requested';
-
-
--- Participant-visible dispute discussion. Evidence is append-only text for now;
--- binary attachments will use a separately configured private object store.
-CREATE TABLE IF NOT EXISTS deal_dispute_messages (
-    id BIGSERIAL PRIMARY KEY,
-    dispute_id BIGINT NOT NULL REFERENCES deal_disputes(id),
-    sender_id BIGINT NOT NULL REFERENCES users(id),
-    body TEXT NOT NULL CHECK (char_length(body) BETWEEN 1 AND 4000),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_deal_dispute_messages_dispute_time
-    ON deal_dispute_messages(dispute_id, created_at, id);
-
-
--- Append-only operator audit trail for privileged financial and dispute actions.
-CREATE TABLE IF NOT EXISTS admin_audit_log (
-    id BIGSERIAL PRIMARY KEY,
-    admin_user_id BIGINT NOT NULL REFERENCES users(id),
-    action VARCHAR(64) NOT NULL,
-    target_type VARCHAR(32) NOT NULL,
-    target_id TEXT NOT NULL,
-    details JSONB NOT NULL DEFAULT '{}'::jsonb,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_admin_audit_log_time ON admin_audit_log(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_admin_audit_log_target ON admin_audit_log(target_type,target_id,created_at DESC);
-
-
--- Establish a one-time opening-balance baseline for accounts created before ledger coverage.
-INSERT INTO wallet_ledger(user_id,entry_type,available_delta,locked_delta,idempotency_key,reference_type,reference_id,details)
-SELECT a.user_id,'opening_balance',a.available_ton,a.locked_ton,
-       'opening-balance:' || a.user_id::text,'account',a.user_id::text,
-       jsonb_build_object('migration','ledger-reconciliation-baseline')
-FROM wallet_accounts a
-WHERE NOT EXISTS (SELECT 1 FROM wallet_ledger l WHERE l.user_id=a.user_id)
-ON CONFLICT (idempotency_key) DO NOTHING;
-
-INSERT INTO wallet_platform_ledger(entry_type,amount_ton,reference_id,idempotency_key)
-SELECT 'opening_balance',p.balance_ton,'platform-account','platform-opening-balance'
-FROM wallet_platform_account p
-WHERE p.id=1
-  AND NOT EXISTS (SELECT 1 FROM wallet_platform_ledger)
-ON CONFLICT (idempotency_key) DO NOTHING;
-
-
--- Independent approvals for high-value user withdrawals. A distinct second admin is required.
-CREATE TABLE IF NOT EXISTS wallet_withdrawal_approvals (
-    id BIGSERIAL PRIMARY KEY,
-    withdrawal_id BIGINT NOT NULL REFERENCES wallet_withdrawals(id),
-    admin_user_id BIGINT NOT NULL REFERENCES users(id),
-    note TEXT NOT NULL DEFAULT '',
-    tx_hash TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE(withdrawal_id, admin_user_id)
-);
-CREATE INDEX IF NOT EXISTS idx_withdrawal_approvals_withdrawal
-    ON wallet_withdrawal_approvals(withdrawal_id, created_at);
-
-ALTER TABLE wallet_withdrawal_approvals ADD COLUMN IF NOT EXISTS tx_hash TEXT;
