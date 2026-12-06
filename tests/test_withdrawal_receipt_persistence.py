@@ -50,7 +50,7 @@ class WithdrawalReceiptPersistenceTests(unittest.IsolatedAsyncioTestCase):
             query for query, _ in connection.queries
             if "UPDATE wallet_withdrawals SET status='paid'" in query
         )
-        self.assertIn("payout_tx=COALESCE(NULLIF(payout_tx, ''),$2)", update)
+        self.assertNotIn("payout_tx=", update)
         self.assertIn("payout_receipt_tx=$2", update)
 
 
