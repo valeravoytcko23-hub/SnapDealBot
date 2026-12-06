@@ -71,3 +71,7 @@ These are incremental application-level safeguards, not a substitute for live Te
 ## NFT receipt gate (additional release blocker)
 
 Before any production custody review, prove on Testnet that all NFT payout and refund paths require a recipient-side TEP-62 ownership notification, exact item/previous-owner/recipient matching, a finalized trace, and current-owner confirmation. Manual admin recovery must discover and verify evidence independently rather than trusting a supplied hash. Missing or ambiguous evidence must remain in manual review. Automated payouts and Mainnet custody remain disabled until supervised Testnet E2E and independent security review are complete.
+
+## Recovery implementation status
+
+Finance-admin reconciliation for quarantined chain payouts and NFT refunds is implemented. The endpoints independently discover recipient-side receipts and require complete verification before settlement; no endpoint accepts an operator-supplied hash as proof. Recipient receipt hashes are stored separately from sender submission hashes. Remaining release blockers are supervised independent-wallet Testnet E2E (including restarts, partial failures, duplicate/replay and provider outages), dedicated always-on signing worker operations, and independent security review. Mainnet custody and automated payouts stay disabled.
