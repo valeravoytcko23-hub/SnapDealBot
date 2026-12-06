@@ -37,29 +37,30 @@ async def lifespan(app: FastAPI):
     # Free-tier deployment: keep exactly one API instance and run the bot
     # poller + read-only TON watcher here (no paid Render Worker or signer key).
     await db.connect()
-    wallet_service.bind(db.pool)
-    ton_service.init_client()
-
     stop_event = asyncio.Event()
-    watcher_task = asyncio.create_task(watcher_loop(stop_event))
+    watcher_task = None
     polling_task = None
-    if bot:
-        # Keep queued updates on restart; never discard pending user messages.
-        await bot.delete_webhook(drop_pending_updates=False)
-        polling_task = asyncio.create_task(
-            dp.start_polling(bot, handle_signals=False, close_bot_session=False)
-        )
-        logger.info("Telegram polling started in the web service")
-    else:
-        logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
-
-    logger.info("SnapDeal API and background tasks started")
     try:
+        wallet_service.bind(db.pool)
+        ton_service.init_client()
+        watcher_task = asyncio.create_task(watcher_loop(stop_event))
+        if bot:
+            # Keep queued updates on restart; never discard pending user messages.
+            await bot.delete_webhook(drop_pending_updates=False)
+            polling_task = asyncio.create_task(
+                dp.start_polling(bot, handle_signals=False, close_bot_session=False)
+            )
+            logger.info("Telegram polling started in the web service")
+        else:
+            logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
+
+        logger.info("SnapDeal API and background tasks started")
         yield
     finally:
         stop_event.set()
-        watcher_task.cancel()
-        await asyncio.gather(watcher_task, return_exceptions=True)
+        if watcher_task:
+            watcher_task.cancel()
+            await asyncio.gather(watcher_task, return_exceptions=True)
         if polling_task:
             try:
                 await dp.stop_polling()
