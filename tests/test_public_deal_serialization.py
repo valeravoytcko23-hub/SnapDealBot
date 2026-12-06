@@ -68,8 +68,9 @@ class PublicDealSerializationTests(unittest.IsolatedAsyncioTestCase):
         }
         messages = [{"id": 1, "sender_role": "seller", "message": "hello",
                      "created_at": datetime(2026, 12, 6, tzinfo=timezone.utc)}]
-        with patch("app.main.db.get_deal", new=AsyncMock(return_value=deal)), \\
-             patch("app.main.db.get_deal_messages", new=AsyncMock(return_value=messages)):
+        with patch("app.main.db.get_deal", new=AsyncMock(return_value=deal)) as get_deal, patch(
+            "app.main.db.get_deal_messages", new=AsyncMock(return_value=messages)
+        ):
             response = await api_get_deal("SD-ABC123", {"id": 1001})
 
         self.assertEqual(response["deal"]["seller_wallet"], "participant-wallet")
