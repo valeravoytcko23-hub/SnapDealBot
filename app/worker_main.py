@@ -64,7 +64,7 @@ async def run_worker() -> None:
     try:
         worker_lock_connection = await acquire_worker_lock(db.pool)
         wallet_service.bind(db.pool)
-        ton_service.init_wallet()
+        initialize_ton_runtime()
 
         stop_event = asyncio.Event()
         if settings.WORKER_BLOCKCHAIN_WATCHER_ENABLED:
