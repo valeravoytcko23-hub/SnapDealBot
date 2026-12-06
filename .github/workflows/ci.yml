@@ -23,6 +23,35 @@ jobs:
         with:
           node-version: "20"
       - name: Check frontend JavaScript syntax
-        run: node --check frontend/app.js
+        run: node --check frontend/app.js && node --check frontend/admin.js
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
+
+  postgres-schema:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: snapdeal
+          POSTGRES_PASSWORD: snapdeal-ci-password
+          POSTGRES_DB: snapdeal_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U snapdeal -d snapdeal_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      - name: Apply schema to a fresh PostgreSQL database
+        env:
+          PGPASSWORD: snapdeal-ci-password
+        run: psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -f schema.sql
+      - name: Verify schema bootstrap is idempotent
+        env:
+          PGPASSWORD: snapdeal-ci-password
+        run: psql -h 127.0.0.1 -U snapdeal -d snapdeal_ci -v ON_ERROR_STOP=1 -f schema.sql

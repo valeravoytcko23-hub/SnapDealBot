@@ -154,6 +154,11 @@ class WalletWithdrawRequest(BaseModel):
     destination_wallet: str = Field(..., min_length=10, max_length=128)
 
 
+class DealReviewRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
+
+
 class DisputeRequest(BaseModel):
     reason: str = Field(..., min_length=10, max_length=2000)
 
@@ -226,9 +231,35 @@ def serialize_deal(deal: dict) -> dict:
     out["bot_username"] = settings.BOT_USERNAME
     return out
 
+def serialize_public_deal(deal: dict) -> dict:
+    """Return only fields required to preview/join a deal to non-participants."""
+    public_fields = {
+        "deal_code", "creator_role", "nft_address", "collection_address",
+        "nft_name", "nft_collection_name", "nft_image", "nft_verified",
+        "price_ton", "fee_ton", "gas_reserve_ton", "total_buyer_ton",
+        "terms_note", "ai_risk_score", "ai_risk_level", "ai_summary",
+        "status", "step_expires_at", "created_at", "updated_at", "payout_state",
+    }
+    return serialize_deal({key: value for key, value in deal.items() if key in public_fields})
+
 
 @app.get("/health")
 async def health():
+    """Readiness probe: report healthy only when the API can reach PostgreSQL."""
+    if db.pool is None:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reason": "database_pool_unavailable"},
+        )
+    try:
+        async with db.pool.acquire() as conn:
+            await conn.fetchval("SELECT 1")
+    except Exception:
+        logger.exception("Readiness check failed: PostgreSQL is unavailable")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "reason": "database_unavailable"},
+        )
     return {"status": "ok", "network": settings.TON_NETWORK, "escrow_wallet": ton_service.escrow_address}
 
 
@@ -253,6 +284,7 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
     )
     wallet_summary = await wallet_service.summary(int(tg_user["id"]))
     user["vip_tier"] = wallet_summary["vip_tier"]
+    reputation = await db.get_user_reputation(int(tg_user["id"]))
     vip_discount = {
         "silver": settings.VIP_SILVER_DISCOUNT_PERCENT,
         "gold": settings.VIP_GOLD_DISCOUNT_PERCENT,
@@ -260,6 +292,7 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
     }.get(wallet_summary["vip_tier"], Decimal("0"))
     return {
         "user": user,
+        "reputation": reputation,
         "config": {
             "network": settings.TON_NETWORK,
             "vip_tier": wallet_summary["vip_tier"],
@@ -400,8 +433,11 @@ async def api_get_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_us
         raise HTTPException(status_code=404, detail="Сделка не найдена")
     is_participant = int(tg_user["id"]) in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id"))
     messages = await db.get_deal_messages(deal_code) if is_participant else []
+    visible_deal = serialize_deal(deal) if is_participant else serialize_public_deal(deal)
+    review_context = await db.get_deal_review_context(deal_code, int(tg_user["id"])) if is_participant else None
     return {
-        "deal": serialize_deal(deal),
+        "deal": visible_deal,
+        "review": review_context,
         "messages": [
             {
                 "id": m["id"],
@@ -485,6 +521,21 @@ async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_
         "Гарант проверит владение и выполнит возврат в фоновом режиме.",
     )
     return {"status": "queued", "deal": serialize_deal(deal)}
+
+
+@app.post("/api/deals/{deal_code}/review")
+async def api_create_deal_review(
+    deal_code: str,
+    payload: DealReviewRequest,
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    try:
+        result = await db.create_deal_review(
+            deal_code, int(tg_user["id"]), payload.rating, payload.comment
+        )
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/deals/{deal_code}/messages")
@@ -664,8 +715,8 @@ async def write_admin_audit(
                 admin_id,
             )
             await conn.execute(
-                """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, reason)
-                   VALUES($1, $2, $3, $4, $5)""",
+                """INSERT INTO admin_audit_log(admin_user_id, action, target_type, target_id, details)
+                   VALUES($1, $2, $3, $4, jsonb_build_object('reason', $5::text))""",
                 admin_id, action, target_type, target_id, (reason or "")[:1000],
             )
 
@@ -743,7 +794,8 @@ async def api_admin_audit(
     assert db.pool is not None
     async with db.pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT id, admin_user_id, action, target_type, target_id, reason, created_at
+            """SELECT id, admin_user_id, action, target_type, target_id,
+                      COALESCE(details->>'reason', details::text, '') AS reason, created_at
                FROM admin_audit_log ORDER BY created_at DESC LIMIT $1""",
             limit,
         )

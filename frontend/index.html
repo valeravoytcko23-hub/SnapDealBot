@@ -71,7 +71,7 @@
 
         <div class="card" style="background:var(--surface-2); padding:12px; margin-bottom:12px;">
           <div class="summary-row"><span>Продавец получит:</span><strong id="calc-seller">0 TON</strong></div>
-          <div class="summary-row"><span>Комиссия SnapDeal (3%):</span><strong id="calc-fee" style="color:var(--gold);">0.2 TON</strong></div>
+          <div class="summary-row"><span>Комиссия SnapDeal:</span><strong id="calc-fee" style="color:var(--gold);">0 TON</strong></div>
           <div class="summary-row"><span>Резерв сети TON (газ):</span><strong id="calc-gas">0.15 TON</strong></div>
           <div class="summary-row" style="border-top:1px solid rgba(255,255,255,0.08); margin-top:6px; padding-top:8px;">
             <span>Итого оплата покупателя:</span><strong id="calc-total" style="color:var(--cyan);">0 TON</strong>
@@ -146,6 +146,7 @@
         </div>
 
         <div id="deal-actions" style="display:flex; flex-direction:column; gap:8px;"></div>
+        <div id="deal-review-card" class="deal-guide hidden" aria-live="polite"></div>
       </div>
 
       <div class="card">
@@ -182,6 +183,8 @@
     <section id="view-list" class="hidden">
       <div class="card">
         <h2>Мои сделки</h2>
+        <label class="label" for="deals-filter">Показать</label>
+        <select id="deals-filter" class="input"><option value="all">Все сделки</option><option value="active">В работе</option><option value="completed">Завершённые</option><option value="cancelled">Отменённые и возвраты</option></select>
         <div id="deals-list-container" style="font-size:13px; color:var(--muted);">Загрузка...</div>
       </div>
     </section>
@@ -241,7 +244,10 @@
         <h2>Профиль SnapDeal</h2>
         <div class="summary-row"><span>Пользователь:</span><strong id="prof-user">—</strong></div>
         <div class="summary-row"><span>Завершено сделок:</span><strong id="prof-count" style="color:var(--gold);">0</strong></div>
+        <div class="summary-row"><span>Репутация:</span><strong id="prof-rating">Пока нет отзывов</strong></div>
         <div class="summary-row"><span>Кошелёк TON:</span><strong id="prof-wallet">Не подключён</strong></div>
+        <h3>Отзывы о вас</h3>
+        <div id="prof-reviews" class="rows"><p class="wallet-hint">Пока нет отзывов.</p></div>
         <div class="summary-row"><span>Сейф-гарант бота:</span><strong id="prof-escrow" style="font-size:11px;">—</strong></div>
       </div>
     </section>
