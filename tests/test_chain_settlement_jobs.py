@@ -126,7 +126,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
             await worker.process_wallet_payout_jobs()
 
         record.assert_awaited_once_with("SD-WALLET1", "submitted-nft-hash")
-        mark_sent.assert_awaited_once_with("SD-WALLET1", "submitted-nft-hash")
+        mark_sent.assert_awaited_once_with("SD-WALLET1", "recipient-receipt-hash")
         self.assertEqual(events, [
             ("record", "SD-WALLET1", "submitted-nft-hash"),
             ("owner_check",),
@@ -241,7 +241,7 @@ class ChainPayoutWorkerTests(unittest.IsolatedAsyncioTestCase):
         claim.assert_awaited_once_with("SD-ABC123")
         send.assert_awaited_once_with("nft", "seller")
         record.assert_awaited_once_with("SD-ABC123", "refund-hash")
-        finish.assert_awaited_once_with("SD-ABC123", "refund-hash")
+        finish.assert_awaited_once_with("SD-ABC123", "seller-receipt-hash")
         review.assert_not_awaited()
 
     async def test_refund_requires_both_custody_and_payout_opt_in(self):
