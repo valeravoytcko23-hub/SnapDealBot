@@ -824,7 +824,7 @@ class Database:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE deals SET nft_payout_tx=$2,payout_state='nft_sent',updated_at=NOW()
+                """UPDATE deals SET nft_payout_receipt_tx=$2,payout_state='nft_sent',updated_at=NOW()
                    WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
                      AND payout_state='nft_sending' RETURNING *""", deal_code.upper(), tx_hash
             )
@@ -986,7 +986,7 @@ class Database:
         assert self.pool is not None
         async with self.pool.acquire() as conn:
             row = await conn.fetchrow(
-                """UPDATE deals SET nft_payout_tx=$2,nft_payout_receipt_tx=$2,payout_state='nft_sent',
+                """UPDATE deals SET nft_payout_tx=COALESCE(NULLIF(nft_payout_tx, ''), $2),nft_payout_receipt_tx=$2,payout_state='nft_sent',
                    payout_reviewed_by=$3,payout_error=NULL,updated_at=NOW()
                    WHERE deal_code=$1 AND status='paid' AND payment_source='wallet'
                      AND payout_state IN ('nft_sending','manual_review')
