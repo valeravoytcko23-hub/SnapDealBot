@@ -126,23 +126,25 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
         checkpoint.assert_not_awaited()
 
     async def test_tonapi_native_transfer_fixture_rejects_failed_bounced_and_external_messages(self):
+        import base64
+
+        comment = "SDW-0123456789ABCDEF"
         fixture = {
-            "hash": "fixtureBase64Hash==",
+            "hash": "mcHdqltDAB8ODQHqtedtYQIS6MQL7x4ut+nf9tXWGqg=",
             "lt": "9001",
             "type": "TransOrd",
-            "raw": "fixture-boc",
+            "raw": "te6ccgEBAQEAAgAAAA==",
             "success": True,
             "aborted": False,
-            "compute_phase": {"success": True},
-            "action_phase": {"success": True},
             "in_msg": {
-                "msg_type": "int_msg",
                 "bounced": False,
                 "source": SELLER,
                 "destination": ESCROW,
                 "value": "2500000000",
-                "op_code": "0x00000000",
-                "decoded_body": {"text": "SDW-0123456789ABCDEF"},
+                "msg_data": {
+                    "@type": "msg.dataText",
+                    "text": base64.b64encode(comment.encode()).decode(),
+                },
             },
         }
         candidate = extract_native_ton_transfer_candidate(fixture, ESCROW)
@@ -183,15 +185,17 @@ class Pr15FaultInjectionTests(unittest.IsolatedAsyncioTestCase):
                 "decoded_body": {"prev_owner": SELLER},
             },
         }
-        candidate = extract_nft_ownership_notification_candidate(fixture, ESCROW)
+        with patch("app.ton_service.addresses_equal", return_value=True):
+            candidate = extract_nft_ownership_notification_candidate(fixture, ESCROW)
         self.assertEqual(candidate["nft_item_address"], NFT)
         self.assertEqual(candidate["previous_owner"], SELLER)
         self.assertEqual(candidate["recipient"], ESCROW)
 
         bad_opcode = {**fixture, "in_msg": {**fixture["in_msg"], "op_code": "0x00000000"}}
         bad_body = {**fixture, "in_msg": {**fixture["in_msg"], "decoded_body": {}}}
-        self.assertIsNone(extract_nft_ownership_notification_candidate(bad_opcode, ESCROW))
-        self.assertIsNone(extract_nft_ownership_notification_candidate(bad_body, ESCROW))
+        with patch("app.ton_service.addresses_equal", return_value=True):
+            self.assertIsNone(extract_nft_ownership_notification_candidate(bad_opcode, ESCROW))
+            self.assertIsNone(extract_nft_ownership_notification_candidate(bad_body, ESCROW))
 
     async def test_trace_rejects_failed_bounced_and_unresolved_internal_messages(self):
         base = {
