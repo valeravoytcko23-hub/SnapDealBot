@@ -988,6 +988,14 @@ async function bootstrap() {
     const me = await api("/api/me");
     state.user = me.user;
     state.config = me.config;
+    const feeLabel = document.querySelector("#calc-fee")?.parentElement?.querySelector("span");
+    if (feeLabel) {
+      const vip = Number(me.config.vip_discount_percent || 0);
+      const effective = Number(me.config.commission_percent || 0) * (100 - vip) / 100;
+      feeLabel.textContent = vip > 0
+        ? "Комиссия SnapDeal (с учётом VIP −" + vip + "%):"
+        : "Комиссия SnapDeal (" + effective + "%):";
+    }
     const networkPill = document.querySelector(".network-pill");
     if (networkPill) networkPill.innerHTML = `<i></i> TON ${String(me.config.network || "testnet").toUpperCase()}`;
     document.getElementById("prof-user").textContent = me.user.username ? `@${me.user.username}` : me.user.id;
