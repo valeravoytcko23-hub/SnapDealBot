@@ -154,6 +154,11 @@ class WalletWithdrawRequest(BaseModel):
     destination_wallet: str = Field(..., min_length=10, max_length=128)
 
 
+class DealReviewRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
+
+
 class DisputeRequest(BaseModel):
     reason: str = Field(..., min_length=10, max_length=2000)
 
@@ -279,6 +284,7 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
     )
     wallet_summary = await wallet_service.summary(int(tg_user["id"]))
     user["vip_tier"] = wallet_summary["vip_tier"]
+    reputation = await db.get_user_reputation(int(tg_user["id"]))
     vip_discount = {
         "silver": settings.VIP_SILVER_DISCOUNT_PERCENT,
         "gold": settings.VIP_GOLD_DISCOUNT_PERCENT,
@@ -286,6 +292,7 @@ async def api_me(tg_user: dict = Depends(get_current_tg_user)):
     }.get(wallet_summary["vip_tier"], Decimal("0"))
     return {
         "user": user,
+        "reputation": reputation,
         "config": {
             "network": settings.TON_NETWORK,
             "vip_tier": wallet_summary["vip_tier"],
@@ -427,8 +434,10 @@ async def api_get_deal(deal_code: str, tg_user: dict = Depends(get_current_tg_us
     is_participant = int(tg_user["id"]) in (deal.get("creator_id"), deal.get("seller_id"), deal.get("buyer_id"))
     messages = await db.get_deal_messages(deal_code) if is_participant else []
     visible_deal = serialize_deal(deal) if is_participant else serialize_public_deal(deal)
+    review_context = await db.get_deal_review_context(deal_code, int(tg_user["id"])) if is_participant else None
     return {
         "deal": visible_deal,
+        "review": review_context,
         "messages": [
             {
                 "id": m["id"],
@@ -512,6 +521,21 @@ async def api_refund_nft(deal_code: str, tg_user: dict = Depends(get_current_tg_
         "Гарант проверит владение и выполнит возврат в фоновом режиме.",
     )
     return {"status": "queued", "deal": serialize_deal(deal)}
+
+
+@app.post("/api/deals/{deal_code}/review")
+async def api_create_deal_review(
+    deal_code: str,
+    payload: DealReviewRequest,
+    tg_user: dict = Depends(get_current_tg_user),
+):
+    try:
+        result = await db.create_deal_review(
+            deal_code, int(tg_user["id"]), payload.rating, payload.comment
+        )
+        return result
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/deals/{deal_code}/messages")
