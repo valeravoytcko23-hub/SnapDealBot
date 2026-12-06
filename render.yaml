@@ -21,7 +21,7 @@ services:
       # Keep Testnet until the separate Mainnet release checklist is approved.
       - key: TON_NETWORK
         value: testnet
-      # API gets only the public address; never the signing mnemonic.
+      # Public escrow address only. Signing mnemonic is deliberately absent.
       - key: ESCROW_ADDRESS
         sync: false
       - key: FEE_WALLET
@@ -46,39 +46,3 @@ services:
         value: "0.15"
       - key: STEP_TIMEOUT_MINUTES
         value: "20"
-
-  # Separate process for Telegram polling and blockchain jobs.
-  # This is a paid Render worker plan; do not provision it until the rollout is approved.
-  - type: worker
-    name: snapdeal-worker
-    runtime: python
-    plan: starter
-    buildCommand: pip install -r requirements.txt
-    startCommand: python -m app.worker_main
-    envVars:
-      - key: PYTHON_VERSION
-        value: 3.11.9
-      - key: BOT_TOKEN
-        sync: false
-      - key: BOT_USERNAME
-        sync: false
-      - key: WEBAPP_URL
-        sync: false
-      - key: DATABASE_URL
-        sync: false
-      - key: TONAPI_KEY
-        sync: false
-      - key: TON_NETWORK
-        value: testnet
-      - key: ESCROW_MNEMONIC
-        sync: false
-      - key: ESCROW_ADDRESS
-        sync: false
-      - key: FEE_WALLET
-        sync: false
-      - key: ADMIN_TG_IDS
-        sync: false
-      - key: WALLET_CUSTODY_ENABLED
-        value: "false"
-      - key: PAYOUT_AUTOMATION_ENABLED
-        value: "false"
