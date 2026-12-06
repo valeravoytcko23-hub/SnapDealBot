@@ -54,6 +54,9 @@ The API issues a random five-minute challenge tied to the authenticated Telegram
 - Seller NFT refunds are queued by the API and broadcast only by the isolated worker. The worker checks escrow ownership before sending and checks seller ownership afterward. Uncertain outcomes go to manual review.
 - A dispute can pause a chain payout while it is still pending. A chain refund selected by an admin is deliberately left in manual review; the service does not pretend an off-chain ledger credit can reverse an irreversible on-chain payment.
 
+- Case-sensitive Base64 TON transaction hashes are preserved across inbox storage, trace evidence, matching, settlement, and checkpoints. Schema bootstrap includes a collision-safe repair of historical inbox hashes from retained raw transaction JSON.
+- Interrupted refund and internal-wallet NFT payout jobs are quarantined to manual review after a stale timeout; restart recovery never resets an ambiguous broadcast to a retryable state.
+
 These are incremental application-level safeguards, not a substitute for live Testnet trace fixtures, PostgreSQL migration rehearsal, on-chain reconciliation testing, independent security review, and custody/legal review. Mainnet payouts remain disabled by default.
 
 
