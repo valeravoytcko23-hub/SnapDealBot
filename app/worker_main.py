@@ -19,7 +19,7 @@ WORKER_ADVISORY_LOCK_ID = 0x534E41504445414C
 def initialize_ton_runtime() -> None:
     """Keep the worker read-only unless custody and payout opt-ins are both explicit."""
     if settings.WALLET_CUSTODY_ENABLED and settings.PAYOUT_AUTOMATION_ENABLED:
-        initialize_ton_runtime()
+        ton_service.init_wallet()
         logger.warning("TON signing wallet initialized in dedicated worker")
     else:
         ton_service.init_client()
