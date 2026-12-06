@@ -7,12 +7,12 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <header><div><span class="eyebrow">SNAPDEAL OPERATIONS</span><h1>Панель администратора</h1></div><span id="admin-status" class="status">Проверка доступа…</span></header>
+  <header><div><span class="eyebrow">SNAPDEAL OPERATIONS</span><h1>Панель администратора</h1></div><div class="header-actions"><a class="back-link" href="/">Открыть Mini App</a><span id="admin-status" class="status">Проверка доступа…</span></div></header>
   <main>
     <section id="access-error" class="panel hidden"><h2>Нет доступа</h2><p>Откройте эту страницу из Telegram под учётной записью администратора.</p></section>
     <div id="admin-app" class="hidden">
       <nav id="nav">
-        <button data-view="overview" class="active">Обзор</button><button data-view="users">Пользователи</button><button data-view="deals">Сделки</button><button data-view="finance">Финансы</button><button data-view="disputes">Споры</button><button data-view="audit">Аудит</button>
+        <button data-view="overview" class="active">Обзор</button><button data-view="users">Пользователи</button><button data-view="deals">Сделки</button><button data-view="finance">Финансы</button><button data-view="disputes">Споры</button><button data-view="audit">Аудит</button><button data-view="system">Система</button>
       </nav>
       <section id="view-overview" class="view">
         <div class="section-head"><h2>Обзор платформы</h2><button id="refresh-overview">Обновить</button></div>
@@ -26,14 +26,15 @@
         <h2>Сделки</h2><div class="toolbar"><input id="deals-query" placeholder="Код сделки, адрес NFT или участник"><button id="deals-search">Найти</button></div><div id="deals-results" class="rows"></div>
       </section>
       <section id="view-finance" class="view hidden">
-        <h2>Финансы и сверка</h2><div class="panel"><h3>Депозиты на проверке</h3><div id="deposit-reviews" class="rows"></div></div>
+        <h2>Финансы и сверка</h2><div class="panel"><h3>Сверка финансов</h3><div id="finance-reconciliation" class="rows"></div></div><div class="panel"><h3>Депозиты на проверке</h3><div id="deposit-reviews" class="rows"></div></div>
         <div class="panel"><h3>Выводы</h3><div id="withdrawals" class="rows"></div></div>
         <div class="panel"><h3>On-chain выплаты</h3><div id="chain-payouts" class="rows"></div></div>
         <div class="panel"><h3>Внутренние выплаты</h3><div id="wallet-payouts" class="rows"></div></div>
         <div class="panel"><h3>Возвраты</h3><div id="refunds" class="rows"></div></div>
       </section>
       <section id="view-disputes" class="view hidden"><h2>Споры</h2><div id="disputes" class="rows"></div></section>
-      <section id="view-audit" class="view hidden"><h2>Журнал действий</h2><div id="audit" class="rows"></div></section>
+      <section id="view-audit" class="view hidden"><h2>Журнал действий</h2><p class="section-note">История административных решений и финансовых операций.</p><div id="audit" class="rows"></div></section>
+      <section id="view-system" class="view hidden"><h2>Состояние системы</h2><div class="panel"><h3>Публичные проверки</h3><div id="system-health" class="rows"></div><p id="system-note" class="section-note"></p></div></section>
     </div>
   </main>
   <div id="toast" role="status" aria-live="polite"></div>

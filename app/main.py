@@ -670,6 +670,17 @@ async def write_admin_audit(
             )
 
 
+@app.get("/api/admin/session")
+async def api_admin_session(tg_user: dict = Depends(get_current_tg_user)):
+    admin_id = require_admin(tg_user, "read")
+    permissions = _admin_permissions(admin_id)
+    return {
+        "user_id": admin_id,
+        "permissions": sorted(permissions),
+        "is_superadmin": "*" in permissions,
+    }
+
+
 @app.get("/api/admin/users")
 async def api_admin_users(
     q: str = Query(default="", max_length=120),

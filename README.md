@@ -2,6 +2,10 @@
 
 SnapDeal — Telegram Mini App для NFT-сделок в TON с PostgreSQL, TON Connect и проверкой транзакций через TON API. **Бесплатный Render-режим предназначен для разработки и мониторинга Testnet; он не является гарантированно круглосуточной финансовой инфраструктурой. Автоматические выплаты в этом режиме выключены.**
 
+## Продуктовая стратегия
+
+SnapDeal развивается как NFT-first гарант в TON. План дополнительных категорий, требований к эскроу и этапов безопасного запуска описан в [docs/SNAPDEAL_PRODUCT_BLUEPRINT.md](docs/SNAPDEAL_PRODUCT_BLUEPRINT.md).
+
 ## Структура репозитория
 - `render.yaml` — один бесплатный Render Web Service без платного Background Worker
 - `app/main.py` — FastAPI, Telegram polling и read-only TON watcher в одном web-процессе
