@@ -39,6 +39,8 @@ class Settings(BaseSettings):
     WALLET_CUSTODY_ENABLED: bool = False
     PAYOUT_AUTOMATION_ENABLED: bool = False
     # The API currently owns Telegram polling; a separate worker must opt in only after cutover.
+    API_BACKGROUND_TASKS_ENABLED: bool = True
+    WORKER_BLOCKCHAIN_WATCHER_ENABLED: bool = False
     WORKER_TELEGRAM_POLLING_ENABLED: bool = False
     TON_HIGH_LEVEL_EVENTS_ENABLED: bool = False  # Unsafe legacy decoder; opt in only for isolated Testnet experiments
 
