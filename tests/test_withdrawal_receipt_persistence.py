@@ -9,6 +9,10 @@ class FakeConnection:
     def __init__(self):
         self.queries = []
 
+    @asynccontextmanager
+    async def transaction(self):
+        yield
+
     async def fetchrow(self, query, *args):
         self.queries.append((query, args))
         return {
