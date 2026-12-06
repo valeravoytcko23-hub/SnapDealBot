@@ -509,6 +509,10 @@ async function refreshDealMessages(dealCode) {
   try {
     const data = await api(`/api/deals/${encodeURIComponent(dealCode)}`);
     if (!state.currentDeal || state.currentDeal.deal_code !== dealCode) return;
+    const deal = data.deal;
+    const currentUserId = Number(state.user?.id);
+    const isParticipant = [deal.creator_id, deal.seller_id, deal.buyer_id]
+      .some((participantId) => participantId != null && Number(participantId) === currentUserId);
     const disputePanel = document.getElementById("dispute-room");
     disputePanel.classList.toggle("hidden", deal.status !== "disputed");
     if (deal.status === "disputed") {
