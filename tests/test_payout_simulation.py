@@ -141,5 +141,38 @@ class PayoutDryRunSimulationTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+    async def test_unconfirmed_fee_transfer_fails_closed_after_persisting_submission(self):
+        class FeeReceiptFailureService(SimulatedTonService):
+            async def verify_ton_transfer_received(
+                self, destination_wallet, amount_ton, comment, **kwargs
+            ):
+                self.calls.append(("confirm-ton", destination_wallet, amount_ton, comment))
+                if destination_wallet == "fee-wallet":
+                    raise RuntimeError("simulated fee transfer is not finalized")
+                return "simulated-seller-confirmation"
+
+        service = FeeReceiptFailureService()
+        persisted = []
+
+        async def persist_step(step, tx_hash):
+            persisted.append((step, tx_hash))
+
+        with simulation_patches():
+            with self.assertRaisesRegex(RuntimeError, "fee transfer is not finalized"):
+                await service.execute_atomic_payout(sample_deal(), on_step=persist_step)
+
+        self.assertEqual(
+            [call[0] for call in service.calls],
+            ["nft", "nft-receipt-check", "ton", "confirm-ton", "ton", "confirm-ton"],
+        )
+        self.assertEqual(
+            [step for step, _ in persisted], ["nft", "seller", "fee"]
+        )
+        self.assertEqual(persisted[-1], ("fee", "simulated-fee-tx"))
+        self.assertIsNone(service._wallet)
+        self.assertIsNone(service._client)
+
+
+
 if __name__ == "__main__":
     unittest.main()
