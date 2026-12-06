@@ -657,16 +657,42 @@ function renderDealReview(deal, review) {
   panel.append(ratingLabel, rating, commentLabel, comment, submit);
 }
 
+function renderOwnReputation(reputation) {
+  const target = document.getElementById("prof-rating");
+  const list = document.getElementById("prof-reviews");
+  if (target) {
+    target.textContent = reputation.review_count
+      ? Number(reputation.average_rating).toFixed(2) + " / 5 · " + reputation.review_count + " отзывов"
+      : "Пока нет отзывов";
+  }
+  if (!list) return;
+  list.replaceChildren();
+  const reviews = reputation.reviews || [];
+  if (!reviews.length) {
+    const empty = document.createElement("p");
+    empty.className = "wallet-hint";
+    empty.textContent = "После завершённых сделок здесь появятся отзывы покупателей и продавцов.";
+    list.appendChild(empty);
+    return;
+  }
+  reviews.forEach((review) => {
+    const row = document.createElement("div");
+    row.className = "wallet-history-row";
+    const title = document.createElement("strong");
+    title.textContent = review.reviewer_name + " · " + "★".repeat(Number(review.rating)) + "☆".repeat(5 - Number(review.rating));
+    const comment = document.createElement("span");
+    comment.textContent = review.comment || "Без комментария";
+    const meta = document.createElement("small");
+    meta.textContent = review.deal_code + " · " + new Date(review.created_at).toLocaleDateString("ru-RU");
+    row.append(title, comment, meta);
+    list.appendChild(row);
+  });
+}
+
 async function refreshOwnReputation() {
   try {
     const me = await api("/api/me");
-    const reputation = me.reputation || {};
-    const target = document.getElementById("prof-rating");
-    if (target) {
-      target.textContent = reputation.review_count
-        ? Number(reputation.average_rating).toFixed(2) + " / 5 · " + reputation.review_count + " отзывов"
-        : "Пока нет отзывов";
-    }
+    renderOwnReputation(me.reputation || {});
   } catch (error) {
     console.warn("Unable to refresh reputation", error);
   }
@@ -1097,10 +1123,7 @@ async function bootstrap() {
     if (networkPill) networkPill.innerHTML = `<i></i> TON ${String(me.config.network || "testnet").toUpperCase()}`;
     document.getElementById("prof-user").textContent = me.user.username ? `@${me.user.username}` : me.user.id;
     document.getElementById("prof-count").textContent = me.user.deals_completed || 0;
-    const reputation = me.reputation || {};
-    document.getElementById("prof-rating").textContent = reputation.review_count
-      ? Number(reputation.average_rating).toFixed(2) + " / 5 · " + reputation.review_count + " отзывов"
-      : "Пока нет отзывов";
+    renderOwnReputation(me.reputation || {});
     document.getElementById("prof-escrow").textContent = me.config.escrow_wallet || "Не настроен";
     recalcPrice();
 
