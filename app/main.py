@@ -72,14 +72,17 @@ async def lifespan(app: FastAPI):
     try:
         wallet_service.bind(db.pool)
         ton_service.init_client()
-        watcher_task = asyncio.create_task(watcher_loop(stop_event))
-        if bot:
-            polling_task = asyncio.create_task(telegram_polling_supervisor(stop_event))
-            logger.info("Telegram polling supervisor started in the web service")
+        if settings.API_BACKGROUND_TASKS_ENABLED:
+            watcher_task = asyncio.create_task(watcher_loop(stop_event))
+            if bot:
+                polling_task = asyncio.create_task(telegram_polling_supervisor(stop_event))
+                logger.info("Telegram polling supervisor started in the web service")
+            else:
+                logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
         else:
-            logger.warning("BOT_TOKEN is empty; Telegram polling is disabled")
+            logger.info("API background consumers are disabled; dedicated worker owns polling and chain watcher")
 
-        logger.info("SnapDeal API and background tasks started")
+        logger.info("SnapDeal API started")
         yield
     finally:
         stop_event.set()
