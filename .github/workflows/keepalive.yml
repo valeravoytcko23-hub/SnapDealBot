@@ -1,0 +1,25 @@
+name: Keep SnapDeal awake
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: snapdeal-render-keepalive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wake and health-check Render web service
+        env:
+          SERVICE_URL: https://snapdealbot.onrender.com
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 45 "${SERVICE_URL}/health"
