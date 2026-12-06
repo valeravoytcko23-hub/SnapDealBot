@@ -97,3 +97,8 @@ Safe read-only handoff sequence once a dedicated Render Background Worker is ava
 6. Keep `WALLET_CUSTODY_ENABLED=false` and `PAYOUT_AUTOMATION_ENABLED=false` throughout this read-only phase.
 
 **Platform/cost gate:** Render Background Workers require a paid compute plan in the current service setup. This repository change does not create or upgrade a Render service and does not incur a charge. Provisioning the worker is intentionally left as a separate, explicit billing decision. A Testnet payout rehearsal additionally needs separately controlled Testnet wallets, an NFT, a disposable database, and a supervised signing-key configuration; the read-only worker is not authorized to broadcast transactions.
+
+
+## Read-only Testnet preflight gate
+
+Before a supervised rehearsal, run `python scripts/testnet_readonly_preflight.py` in the API/read-only environment with optional `--seller-wallet`, `--buyer-wallet`, and `--nft-address` arguments. It checks the official Testnet TONAPI endpoint, configured public accounts, optional NFT current ownership, and required PostgreSQL tables using GET/SELECT only. It intentionally fails if the API environment contains `ESCROW_MNEMONIC`, if custody/payout automation is enabled, or if the legacy high-level event decoder is enabled. Never run this script in the signing worker and never treat its success as authorization to enable signing. Keep the worker mnemonic isolated to the dedicated worker and keep both payout flags false until the supervised signing rehearsal has a separate approval.
