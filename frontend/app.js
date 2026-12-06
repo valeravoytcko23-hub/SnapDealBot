@@ -590,6 +590,87 @@ function renderTimer(expiresIso) {
   state.timerInterval = setInterval(update, 1000);
 }
 
+function renderDealReview(deal, review) {
+  const panel = document.getElementById("deal-review-card");
+  panel.replaceChildren();
+  if (deal.status !== "completed" || !review) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const heading = document.createElement("h3");
+  heading.textContent = "Оценка участника сделки";
+  const counterpart = review.reviewee_username
+    ? "@" + review.reviewee_username
+    : review.reviewee_first_name || "второго участника";
+  const description = document.createElement("p");
+  description.className = "wallet-hint";
+  description.textContent = "Оставьте один отзыв о " + counterpart + ". Отзывы доступны только после завершения сделки.";
+  panel.append(heading, description);
+  if (review.own_rating != null) {
+    const saved = document.createElement("strong");
+    saved.textContent = "Ваш отзыв: " + "★".repeat(Number(review.own_rating)) + "☆".repeat(5 - Number(review.own_rating));
+    const comment = document.createElement("p");
+    comment.textContent = review.own_comment || "Без комментария";
+    panel.append(saved, comment);
+    return;
+  }
+  const ratingLabel = document.createElement("label");
+  ratingLabel.className = "label";
+  ratingLabel.textContent = "Оценка";
+  const rating = document.createElement("select");
+  rating.className = "input";
+  [5, 4, 3, 2, 1].forEach((value) => {
+    const option = document.createElement("option");
+    option.value = String(value);
+    option.textContent = value + " из 5";
+    rating.appendChild(option);
+  });
+  const commentLabel = document.createElement("label");
+  commentLabel.className = "label";
+  commentLabel.textContent = "Комментарий (необязательно)";
+  const comment = document.createElement("textarea");
+  comment.className = "input";
+  comment.maxLength = 1000;
+  comment.rows = 3;
+  comment.placeholder = "Расскажите о своём опыте сделки";
+  const submit = document.createElement("button");
+  submit.type = "button";
+  submit.className = "btn btn-gold";
+  submit.textContent = "Опубликовать отзыв";
+  submit.addEventListener("click", async () => {
+    submit.disabled = true;
+    try {
+      await api("/api/deals/" + encodeURIComponent(deal.deal_code) + "/review", {
+        method: "POST",
+        body: JSON.stringify({ rating: Number(rating.value), comment: comment.value.trim() }),
+      });
+      showToast("Отзыв сохранён");
+      await openDealRoom(deal.deal_code);
+      await refreshOwnReputation();
+    } catch (error) {
+      showToast(error.message);
+      submit.disabled = false;
+    }
+  });
+  panel.append(ratingLabel, rating, commentLabel, comment, submit);
+}
+
+async function refreshOwnReputation() {
+  try {
+    const me = await api("/api/me");
+    const reputation = me.reputation || {};
+    const target = document.getElementById("prof-rating");
+    if (target) {
+      target.textContent = reputation.review_count
+        ? Number(reputation.average_rating).toFixed(2) + " / 5 · " + reputation.review_count + " отзывов"
+        : "Пока нет отзывов";
+    }
+  } catch (error) {
+    console.warn("Unable to refresh reputation", error);
+  }
+}
+
 async function openDealRoom(dealCode) {
   const requestId = ++state.dealRequestId;
   if (state.timerInterval) clearInterval(state.timerInterval);
@@ -603,6 +684,7 @@ async function openDealRoom(dealCode) {
     if (state.activeTab !== "deal") state.returnTab = state.activeTab || "list";
     state.currentDeal = deal;
     switchTab("deal");
+    renderDealReview(deal, data.review);
 
     document.getElementById("deal-code-badge").textContent = deal.deal_code;
     document.getElementById("deal-status-badge").textContent = dealStatusLabel(deal.status, deal.payout_state);
@@ -1004,6 +1086,10 @@ async function bootstrap() {
     if (networkPill) networkPill.innerHTML = `<i></i> TON ${String(me.config.network || "testnet").toUpperCase()}`;
     document.getElementById("prof-user").textContent = me.user.username ? `@${me.user.username}` : me.user.id;
     document.getElementById("prof-count").textContent = me.user.deals_completed || 0;
+    const reputation = me.reputation || {};
+    document.getElementById("prof-rating").textContent = reputation.review_count
+      ? Number(reputation.average_rating).toFixed(2) + " / 5 · " + reputation.review_count + " отзывов"
+      : "Пока нет отзывов";
     document.getElementById("prof-escrow").textContent = me.config.escrow_wallet || "Не настроен";
     recalcPrice();
 
