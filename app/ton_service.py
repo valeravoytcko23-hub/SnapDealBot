@@ -272,12 +272,16 @@ class TonService:
         self._wallet: WalletV4R2 | None = None
         self._escrow_address: str = ""
 
-    def init_wallet(self) -> str:
+    def init_client(self) -> None:
+        """Initialize read-only TON API access without loading signing material."""
         if not settings.TONAPI_KEY:
             logger.warning("TONAPI_KEY is empty — blockchain queries will fail until configured")
         is_testnet = settings.TON_NETWORK.lower() == "testnet"
         self._client = TonapiClient(api_key=settings.TONAPI_KEY, is_testnet=is_testnet)
 
+    def init_wallet(self) -> str:
+        """Initialize the signing wallet; call only from an isolated worker runtime."""
+        self.init_client()
         if settings.ESCROW_MNEMONIC:
             words = settings.ESCROW_MNEMONIC.strip().split()
             wallet, _, _, _ = WalletV4R2.from_mnemonic(self._client, words)
