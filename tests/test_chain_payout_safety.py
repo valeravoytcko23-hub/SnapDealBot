@@ -68,5 +68,34 @@ class ChainPayoutSafetyTests(unittest.TestCase):
         asyncio.run(run())
 
 
+    def test_chain_payout_claim_is_compare_and_set_and_refuses_a_second_claim(self):
+        async def run():
+            conn = FakeConnection(fetchrow_result=None)
+            db = Database()
+            db.pool = FakePool(conn)
+            result = await db.claim_chain_payout("SD-ABC123")
+            self.assertIsNone(result)
+            query, args = conn.queries[0]
+            self.assertIn("payout_state = 'pending'", query)
+            self.assertIn("status = 'paid'", query)
+            self.assertIn("payment_source = 'chain'", query)
+            self.assertEqual(args, ("SD-ABC123",))
+        asyncio.run(run())
+
+    def test_interrupted_chain_payout_states_are_quarantined_not_reset_to_pending(self):
+        async def run():
+            conn = FakeConnection()
+            db = Database()
+            db.pool = FakePool(conn)
+            await db.mark_stale_chain_payouts_for_review(stale_minutes=5)
+            query, args = conn.queries[0]
+            self.assertIn("SET payout_state='manual_review'", query)
+            self.assertIn("payout_state IN ('sending','nft_sent','seller_paid','fee_paid')", query)
+            self.assertIn("payout_state='pending'", query)
+            self.assertNotIn("SET payout_state='pending'", query)
+            self.assertEqual(args, (5,))
+        asyncio.run(run())
+
+
 if __name__ == "__main__":
     unittest.main()
