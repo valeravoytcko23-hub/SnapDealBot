@@ -39,7 +39,7 @@ The low-level decoder is wired into the verified-candidate pipeline: supported c
 
 ## Low-level transaction evidence inbox
 
-The worker now polls the escrow account's low-level blockchain transaction endpoint and stores every returned transaction in `ton_transaction_inbox`, keyed by network/account/hash and protected by a second logical-time uniqueness constraint. Raw provider JSON and any strict plain-TON transfer candidate are retained for audit. The transaction cursor advances only after the raw row is present in PostgreSQL.
+The worker now polls the escrow account's low-level blockchain transaction endpoint and stores every returned transaction in `ton_transaction_inbox`, keyed by network/account/hash and protected by a second logical-time uniqueness constraint. Raw provider JSON and any strict plain-TON transfer candidate are retained for audit. The transaction cursor advances only after the raw row is present in PostgreSQL. On a new database with no checkpoint, the first page starts at `after_lt=0` in ascending order and subsequent pages continue from the last committed logical time; this avoids silently skipping older escrow transactions when the account history exceeds one page.
 
 Every raw transaction is durably stored before the cursor advances. Unknown or incomplete messages remain `pending_review`; recognized candidates are separately trace-checked and deal-matched. A parser result alone never changes financial state: only the downstream exact-intent match and finalized-trace gate can apply a candidate. Wallet deposits are handled by the idempotent ledger, and deal NFT/payment candidates use atomic verified-settlement methods.
 
