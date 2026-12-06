@@ -18,7 +18,7 @@ class NftReceiptVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, tx_hash)
         fetch.assert_awaited_once_with(normalize_ton_address(recipient), limit=100)
         trace.assert_awaited_once_with(tx_hash)
-        owner.assert_awaited_once_with(nft)
+        owner.assert_awaited_once_with(normalize_ton_address(nft))
 
     async def test_rejects_non_finalized_ownership_notification(self):
         service = TonService()
